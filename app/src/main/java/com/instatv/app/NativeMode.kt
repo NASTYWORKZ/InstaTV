@@ -75,6 +75,7 @@ class NativeMode(
     fun start() {
         if (started) return
         started = true
+        markKey(SystemClock.uptimeMillis())   // logs start / resume-to-playing time too
         val r = q.current
         if (r != null) show(r, resumeAt) else ui.onSpinner(true)
         maybeFetch()

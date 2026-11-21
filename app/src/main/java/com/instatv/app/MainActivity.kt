@@ -911,6 +911,7 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
                 return@loadComments
             }
             nativeComments = list
+            android.util.Log.i("InstaTV-Native", "comments ${reel.code}: ${list.size} rows, caption=${list.any { it.caption }}, gifs=${list.count { it.media != null }}")
             renderNativeComments()
         }
     }
