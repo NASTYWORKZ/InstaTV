@@ -48,12 +48,17 @@ class PageBridge(private val webView: WebView, private val listener: Listener) {
     }
 
     /**
-     * Call from onPageFinished and doUpdateVisitedHistory. Idempotent on the JS side. The style text
-     * is only (re)written when it differs: replacing a stylesheet re-matches the whole document,
-     * which costs a few hundred ms on a slow TV stick, and in-page navigation (every reel change)
-     * calls this again.
+     * Call from onPageFinished and doUpdateVisitedHistory. Idempotent on the JS side. A page that is
+     * already set up (in-page navigation, i.e. every reel change) only gets a tiny re-tag call instead
+     * of the whole script and stylesheet again. The style text is only (re)written when it differs:
+     * replacing a stylesheet re-matches the whole document, which costs a few hundred ms on a slow
+     * TV stick.
      */
     fun inject() {
+        webView.evaluateJavascript(QUICK_INJECT) { r -> if (r != "true") injectAll() }
+    }
+
+    private fun injectAll() {
         val styleJs = "(function(){try{var c=" + JSONObject.quote(css) + ";var s=document.getElementById('instatv-css');" +
             "if(!s){s=document.createElement('style');s.id='instatv-css';" +
             "(document.head||document.documentElement).appendChild(s);}" +
@@ -137,6 +142,9 @@ class PageBridge(private val webView: WebView, private val listener: Listener) {
     }
 
     companion object {
+        private const val QUICK_INJECT = "(function(){try{if(!window.InstaTV||!InstaTV.mark||" +
+            "!document.getElementById('instatv-css'))return false;return InstaTV.mark()===true}catch(e){return false}})()"
+
         val ACTIONS = setOf(
             "next", "prev", "togglePlay", "like", "save",
             "openComments", "closeOverlay", "goReels", "goSearch", "mute",

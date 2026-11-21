@@ -215,7 +215,7 @@
       }
     });
   }
-  function onMediaEvent() { try { keepAudio(); } catch (e) {} }
+  function onMediaEvent() { try { if (!audioSettled()) keepAudio(); } catch (e) {} }
 
   function findByText(re, root) {
     return all(SEL.clickable, root).filter(function (b) {
@@ -626,17 +626,47 @@
       }
     });
   }
-  var tick = 0;
+  /**
+   * One video playing, it alone unmuted and at full volume: nothing for keepAudio to fix (it reads
+   * layout, which is slow while a reel change is in flight).
+   */
+  function audioSettled() {
+    var vs = document.getElementsByTagName('video'), loud = null, n = 0, playing = 0;
+    for (var i = 0; i < vs.length; i++) {
+      if (!vs[i].muted) { n++; loud = vs[i]; }
+      if (!vs[i].paused) playing++;
+    }
+    return n === 1 && playing === 1 && !loud.paused && loud.volume >= 1;
+  }
+
+  /**
+   * Instagram scrolls the music title in each reel's (hidden) overlay with an endless animation,
+   * which alone makes the page re-render every frame. Hidden ones are paused.
+   */
+  function quietHiddenAnimations() {
+    if (!document.getAnimations) return;
+    document.getAnimations().forEach(function (a) {
+      var t = a.effect && a.effect.target;
+      if (a.playState !== 'running' || !t || a.effect.getTiming().iterations !== Infinity) return;
+      if (getComputedStyle(t).visibility === 'hidden') a.pause();
+    });
+  }
+
+  // Cheap periodic upkeep; the layout-reading parts (currentVideo) run only when something is off.
+  var tick = 0, scrollerTagged = null;
   setInterval(function () {
     try {
       markPage();
-      if (++tick % 5 === 0) tagBanners();   // banners appear rarely; every 2 s is enough
+      tick++;
+      if (tick % 5 === 0) tagBanners();   // banners appear rarely; every 2 s is enough
       var t = pageType();
-      if (t === 'reel') tagScroller();
+      if (t === 'reel' && (!scrollerTagged || !scrollerTagged.isConnected || tick % 10 === 0)) scrollerTagged = tagScroller();
       if (t === 'post') tagMainVideo();
-      keepAudio();
+      if (!audioSettled()) keepAudio();
+      if (tick % 5 === 0 && (t === 'reel' || t === 'post')) quietHiddenAnimations();
     } catch (e) {}
   }, 400);
+  document.addEventListener('playing', function () { setTimeout(function () { try { quietHiddenAnimations(); } catch (e) {} }, 300); }, true);
   document.addEventListener('play', onMediaEvent, true);
   document.addEventListener('playing', onMediaEvent, true);
   document.addEventListener('loadeddata', onMediaEvent, true);
@@ -828,6 +858,8 @@
   }
 
   window.InstaTV = {
+    /** Re-injection on an already set-up page (every reel change): only re-tag the page type. */
+    mark: guard(function () { markPage(); return true; }),
     act: guard(function (name) {
       markPage();
       var f = Object.prototype.hasOwnProperty.call(ACTIONS, name) ? ACTIONS[name] : null;

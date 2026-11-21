@@ -58,10 +58,12 @@ html[data-instatv-page="post"] video[data-instatv-main] {
 }
 
 /* The site's own action column / overlay on reels: the native panel replaces it.
-   Kept in layout (opacity, not display) so inject.js can still find and click the controls. */
+   Kept in layout (visibility, not display) so inject.js can still find and click the controls.
+   visibility: hidden (not opacity: 0) so it is not painted or layerized at all: with opacity the
+   overlay, its music ticker included, was repainted every frame (~7 ms/frame on a Fire TV Stick). */
 html[data-instatv-page="reel"] div:has(svg[aria-label="Like"], svg[aria-label="Unlike"]):has(svg[aria-label="Comment"]):not(:has(video)):not([role="dialog"]):not(:has([role="dialog"])),
 html[data-instatv-page="post"] div:has(svg[aria-label="Like"], svg[aria-label="Unlike"]):has(svg[aria-label="Comment"]):not(:has(video)):not([role="dialog"]):not(:has([role="dialog"])) {
-  opacity: 0 !important;
+  visibility: hidden !important;
   pointer-events: none !important;
 }
 
