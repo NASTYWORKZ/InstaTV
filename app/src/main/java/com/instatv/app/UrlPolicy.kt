@@ -59,6 +59,11 @@ object UrlPolicy {
 
     private val MEDIA_HOSTS = listOf("cdninstagram.com", "fbcdn.net", "fbsbx.com", "giphy.com")
 
+    /** Id of the reel / post on screen: /reels/<id>/, /reel/<id>/ or /p/<id>/; null elsewhere. */
+    fun reelCode(url: String?): String? = path(url)?.let { REEL_PATH.find(it)?.groupValues?.get(1) }
+
+    private val REEL_PATH = Regex("^/(?:reels?|p)/([A-Za-z0-9_-]{5,64})/?$")
+
     /** Instagram's search / explore pages. */
     fun isSearchPage(url: String?): Boolean = path(url)?.startsWith("/explore/") ?: false
 

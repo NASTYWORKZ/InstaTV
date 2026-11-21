@@ -12,6 +12,9 @@
     <string name="btn_liked">Liked</string>
     <string name="caption">caption</string>
     <string name="btn_save">Save</string>
+    <string name="btn_saved">Saved</string>
+    <string name="toast_saved">Saved</string>
+    <string name="toast_unsaved">Removed from saved</string>
     <string name="btn_save_to">Save to…</string>
     <string name="no_comments">No comments loaded</string>
 

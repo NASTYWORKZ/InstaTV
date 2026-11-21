@@ -40,6 +40,7 @@
     username: /^[A-Za-z0-9._]{1,30}$/,
     commentsPath: /\/comments\/?$/,
     savedPath: /^\/[A-Za-z0-9._]{1,30}\/saved\/?$/,
+    canonical: 'link[rel="canonical"]',
     postPath: /^(?:\/[A-Za-z0-9._]{1,30})?\/(p|reel)\/([A-Za-z0-9_-]+)\/?$/,
     allPostsHref: /\/saved\/all-posts\/?$/,
     cssUrl: /url\(["']?([^"')]+)["']?\)/,
@@ -623,7 +624,9 @@
   // Hide "Open in app"-style buttons (CSS cannot match text).
   function tagBanners() {
     all(SEL.appBanner).forEach(function (b) {
-      if (b.hasAttribute('data-instatv-hide') || !SEL.appBannerText.test(text(b))) return;
+      if (b.hasAttribute('data-instatv-hide')) return;
+      var t = (b.textContent || '').replace(/\s+/g, ' ').trim();   // textContent: no layout
+      if (!t || t.length > 40 || !SEL.appBannerText.test(t)) return;
       b.setAttribute('data-instatv-hide', '1');
       // Also hide the fixed bar around it (e.g. "Use the app" with a Close button), if small.
       for (var e = b.parentElement, up = 0; e && e !== document.body && up < 5; e = e.parentElement, up++) {
@@ -633,10 +636,11 @@
       }
     });
   }
+  var tick = 0;
   setInterval(function () {
     try {
       markPage();
-      tagBanners();
+      if (++tick % 5 === 0) tagBanners();   // banners appear rarely; every 2 s is enough
       var t = pageType();
       if (t === 'reel') tagScroller();
       if (t === 'post') tagMainVideo();
@@ -689,6 +693,47 @@
     likeState: guard(function () {
       var el = inCurrentReel(SEL.like);
       return el ? (el.matches(SEL.liked) ? 'liked' : 'unliked') : '';
+    }),
+    /**
+     * Background page only, on a single reel / post page: reports {code, ok, saved} through
+     * post('saveState'). With toggle, first taps the page's own Save control, but only if the
+     * page is verifiably the reel [code] (canonical URL), so a save can never land elsewhere.
+     */
+    saveState: guard(function (code, toggle) {
+      var started = Date.now();
+      function find() {
+        return all(SEL.save).filter(function (s) {
+          var r = s.getBoundingClientRect();
+          return r.width > 0 && !inDialog(s);
+        })[0] || null;
+      }
+      function pageCode() {
+        var c = document.querySelector(SEL.canonical);
+        var m = c && SEL.postPath.exec(new URL(c.href, location.origin).pathname);
+        return m ? m[2] : '';
+      }
+      function report(ok, el) {
+        post('saveState', { code: code, ok: ok, saved: !!(el && el.matches(SEL.saved)) });
+      }
+      var timer = setInterval(function () {
+        try {
+          var el = find();
+          if (!el || pageCode() !== code) {
+            if (Date.now() - started > 8000) { clearInterval(timer); report(false, null); }
+            return;
+          }
+          clearInterval(timer);
+          if (!toggle) { report(true, el); return; }
+          var was = el.matches(SEL.saved);
+          click(el);
+          var t2 = setInterval(function () {
+            var now = find();
+            if (now && now.matches(SEL.saved) !== was) { clearInterval(t2); report(true, now); }
+            else if (Date.now() - started > 10000) { clearInterval(t2); report(false, now); }
+          }, 250);
+        } catch (e) { clearInterval(timer); report(false, null); }
+      }, 300);
+      return true;
     })
   };
 })();

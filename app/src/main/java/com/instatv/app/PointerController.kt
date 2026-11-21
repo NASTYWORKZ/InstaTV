@@ -1,6 +1,7 @@
 package com.instatv.app
 
 import android.os.SystemClock
+import android.view.Choreographer
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
@@ -67,26 +68,53 @@ class PointerController(
         send(down, down + 50, MotionEvent.ACTION_UP)
     }
 
+    private var swiping = false
+    private var pendingSwipe: Boolean? = null   // at most one queued step (direction)
+
     /**
-     * A quick vertical finger swipe through the middle of the WebView (independent of the cursor):
-     * [up] = finger moves up = next item. Real MotionEvents, so the page sees trusted touches.
+     * A quick vertical finger flick through the middle of the WebView (independent of the cursor):
+     * [up] = finger moves up = next item. Real MotionEvents, one MOVE per display frame
+     * (Choreographer) with real timestamps, so the page sees a clean, consistent fling.
+     * A press during a flick is queued (only the latest one) and runs once the page has settled.
      */
     fun swipe(up: Boolean) {
+        if (swiping) {
+            pendingSwipe = up
+            return
+        }
         val w = webView.width.toFloat()
         val h = webView.height.toFloat()
         if (w <= 0f || h <= 0f) return
+        swiping = true
         val x = w / 2f
-        val y0 = if (up) h * 0.72f else h * 0.28f
-        val y1 = if (up) h * 0.28f else h * 0.72f
+        val y0 = if (up) h * 0.70f else h * 0.30f
+        val y1 = if (up) h * 0.30f else h * 0.70f
         val down = SystemClock.uptimeMillis()
         sendAt(down, down, MotionEvent.ACTION_DOWN, x, y0)
-        for (i in 1..SWIPE_STEPS) {
-            val t = i / SWIPE_STEPS.toFloat()
-            webView.postDelayed({
-                sendAt(down, down + (SWIPE_MS * t).toLong(), MotionEvent.ACTION_MOVE, x, y0 + (y1 - y0) * t)
-                if (i == SWIPE_STEPS) sendAt(down, down + SWIPE_MS + 10, MotionEvent.ACTION_UP, x, y1)
-            }, (SWIPE_MS * t).toLong())
+        var frame = 0
+        val choreographer = Choreographer.getInstance()
+        val cb = object : Choreographer.FrameCallback {
+            override fun doFrame(frameTimeNanos: Long) {
+                frame++
+                val now = SystemClock.uptimeMillis()
+                val t = (frame / SWIPE_FRAMES.toFloat()).coerceAtMost(1f)
+                val y = y0 + (y1 - y0) * t   // constant speed: the release velocity is the fling velocity
+                sendAt(down, now, MotionEvent.ACTION_MOVE, x, y)
+                if (frame < SWIPE_FRAMES) {
+                    choreographer.postFrameCallback(this)
+                } else {
+                    sendAt(down, now, MotionEvent.ACTION_UP, x, y)
+                    webView.postDelayed({
+                        swiping = false
+                        pendingSwipe?.let {
+                            pendingSwipe = null
+                            swipe(it)
+                        }
+                    }, SETTLE_MS)
+                }
+            }
         }
+        choreographer.postFrameCallback(cb)
     }
 
     /** (minX, maxX, maxY) of the column on screen. */
@@ -157,7 +185,7 @@ class PointerController(
         const val MAX_SPEEDUP = 5f
         const val EDGE_PX = 40f
         const val REPEAT_WINDOW_MS = 250L
-        const val SWIPE_STEPS = 8
-        const val SWIPE_MS = 160L
+        const val SWIPE_FRAMES = 8          // ~133 ms at 60 Hz
+        const val SETTLE_MS = 350L          // let the page's snap animation finish before a queued step
     }
 }

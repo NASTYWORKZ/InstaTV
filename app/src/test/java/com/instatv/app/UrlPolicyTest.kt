@@ -1,5 +1,6 @@
 package com.instatv.app
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -91,5 +92,14 @@ class UrlPolicyTest {
         assertTrue(UrlPolicy.isSearchPage("https://www.instagram.com/explore/"))
         assertTrue(UrlPolicy.isSearchPage("https://www.instagram.com/explore/search/"))
         assertFalse(UrlPolicy.isSearchPage("https://www.instagram.com/reels/"))
+    }
+
+    @Test fun reelCodes() {
+        assertEquals("Df-OENng8lk", UrlPolicy.reelCode("https://www.instagram.com/reels/Df-OENng8lk/"))
+        assertEquals("Df-OENng8lk", UrlPolicy.reelCode("https://www.instagram.com/reel/Df-OENng8lk/"))
+        assertEquals("DdY5BXpjvfa", UrlPolicy.reelCode("https://www.instagram.com/p/DdY5BXpjvfa/"))
+        assertEquals(null, UrlPolicy.reelCode("https://www.instagram.com/reels/"))
+        assertEquals(null, UrlPolicy.reelCode("https://www.instagram.com/explore/"))
+        assertEquals(null, UrlPolicy.reelCode("https://evil.example/reel/Df-OENng8lk/"))
     }
 }

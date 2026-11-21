@@ -35,6 +35,8 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
     private lateinit var menuList: RecyclerView
     private lateinit var commentsEmpty: View
     private lateinit var btnLike: View
+    private lateinit var btnSave: TextView
+    private var saveCode = ""                 // reel whose saved state the Save button shows
     private lateinit var legend: TextView
     private lateinit var imm: InputMethodManager
 
@@ -86,12 +88,13 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
             bridge.act("like")
             web.postDelayed({ refreshLikeButton() }, 900)
         }
-        findViewById<View>(R.id.btnSave).setOnClickListener { bridge.act("save") }
+        btnSave = findViewById(R.id.btnSave)
+        btnSave.setOnClickListener { toggleSave() }
         findViewById<View>(R.id.btnSaveTo).setOnClickListener { bridge.act("saveToCollection") }
 
         setupWebView()
         bridge = PageBridge(web, this)
-        background = BackgroundPage(this, findViewById(R.id.webHost), column!!, { applySettings(it) }, this)
+        background = BackgroundPage(this, findViewById(R.id.webHost), column!!, { applySettings(it) }, USER_AGENT, this)
         pointer = PointerController(findViewById(R.id.cursor), web) { column }
         ambient = AmbientController(this, findViewById(R.id.ambientLeft), findViewById(R.id.ambientRight), { column }) {
             UrlPolicy.isVideoPage(web.url)
@@ -244,10 +247,15 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
             return true
         }
         if (event.action == KeyEvent.ACTION_DOWN &&
-            (event.repeatCount == 0 || action == Action.POINTER_MOVE)
+            (event.repeatCount == 0 || action == Action.POINTER_MOVE || isHeldStep(action))
         ) perform(action, key)
         return true
     }
+
+    /** Holding Up/Down steps through reels at a steady pace instead of on every key repeat. */
+    private fun isHeldStep(action: Action): Boolean =
+        (action == Action.NEXT_REEL || action == Action.PREV_REEL) &&
+            SystemClock.uptimeMillis() - lastAdvance >= HOLD_STEP_MS
 
     /** Short press acts on key-up; a long press fires OK_LONG once and its key-up does nothing. */
     private fun handleOk(event: KeyEvent): Boolean {
@@ -280,10 +288,12 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
     private fun perform(action: Action, key: Key) {
         when (action) {
             Action.NEXT_REEL -> {
+                lastAdvance = SystemClock.uptimeMillis()
                 val p = playlist
                 if (p != null) p.next()?.let { web.loadUrl(it) } else stepReel(next = true)
             }
             Action.PREV_REEL -> {
+                lastAdvance = SystemClock.uptimeMillis()
                 val p = playlist
                 if (p != null) p.prev()?.let { web.loadUrl(it) } else stepReel(next = false)
             }
@@ -387,6 +397,7 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
         commentsEmpty.visibility = View.VISIBLE
         btnLike.requestFocus()
         refreshLikeButton()
+        refreshSaveButton()
         bridge.act("openComments")
         bridge.requestComments()
     }
@@ -396,6 +407,30 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
         bridge.likeState { liked ->
             (btnLike as TextView).setText(if (liked == true) R.string.btn_liked else R.string.btn_like)
         }
+    }
+
+    /** Save / Saved for the reel on screen, read from its own page in the background view. */
+    private fun refreshSaveButton() {
+        val code = UrlPolicy.reelCode(web.url)
+        saveCode = code ?: ""
+        if (code == null) {
+            btnSave.setText(R.string.btn_save)
+            return
+        }
+        btnSave.text = "\u2026"
+        background.save(code, toggle = false)
+    }
+
+    private fun toggleSave() {
+        // The reel the panel was opened for (reels cannot change while the panel is open); the
+        // background page re-checks that it shows exactly this reel before tapping Save.
+        val code = saveCode
+        if (code.isEmpty()) {
+            onActionFailed("save")
+            return
+        }
+        btnSave.text = "\u2026"
+        background.save(code, toggle = true)
     }
 
     private fun openMenu() {
@@ -616,6 +651,15 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
         p.current?.let { web.loadUrl(it) }
     }
 
+    override fun onBackgroundSave(code: String, ok: Boolean, saved: Boolean, toggled: Boolean) {
+        val stillHere = code == saveCode
+        if (stillHere) btnSave.setText(if (ok && saved) R.string.btn_saved else R.string.btn_save)
+        when {
+            !ok -> if (toggled) onActionFailed("save")
+            toggled -> showToast(getString(if (saved) R.string.toast_saved else R.string.toast_unsaved))
+        }
+    }
+
     override fun onBackgroundFailed(job: String) {
         when (job) {
             "collections" -> {
@@ -671,6 +715,7 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
         const val AUTO_FETCH_DELAY_MS = 4000L
         const val STALE_MS = 5 * 60_000L
         const val MIN_ADVANCE_GAP_MS = 2500L
+        const val HOLD_STEP_MS = 900L
         const val PREF_COLLECTIONS = "collections"
         const val HINT_MS = 4000L
         val USERNAME = Regex("^[A-Za-z0-9._]{1,30}$")

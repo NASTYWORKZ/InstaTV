@@ -31,6 +31,7 @@ class PageBridge(private val webView: WebView, private val listener: Listener) {
         fun onPlaylist(urls: List<String>)   // post URLs of the opened collection
         fun onActionFailed(name: String)
         fun onVideoEnded() {}               // the current video reached its end (it loops on the page)
+        fun onSaveState(code: String, ok: Boolean, saved: Boolean) {}   // background single-reel page
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -111,6 +112,7 @@ class PageBridge(private val webView: WebView, private val listener: Listener) {
                     "collections" -> parseCollections(json).let { { listener.onCollections(it) } }
                     "playlist" -> parsePlaylist(json).let { { listener.onPlaylist(it) } }
                     "ended" -> { { listener.onVideoEnded() } }
+                    "saveState" -> parseSaveState(json)?.let { (c, ok, saved) -> { listener.onSaveState(c, ok, saved) } } ?: return
                     "actionResult" -> parseFailedAction(json)?.let { { listener.onActionFailed(it) } } ?: return
                     else -> return
                 }
@@ -199,6 +201,16 @@ class PageBridge(private val webView: WebView, private val listener: Listener) {
             }
             return out.toList()
         }
+
+        /** {"code": "<reel id>", "ok": bool, "saved": bool}; null if the code is not a plain reel id. */
+        fun parseSaveState(json: String): Triple<String, Boolean, Boolean>? {
+            val o = JSONObject(json)
+            val code = o.optString("code", "")
+            if (!REEL_CODE.matches(code)) return null
+            return Triple(code, o.optBoolean("ok", false), o.optBoolean("saved", false))
+        }
+
+        val REEL_CODE = Regex("^[A-Za-z0-9_-]{5,64}$")
 
         /** {"name": "...", "ok": false} for actions that finish asynchronously (saveToCollection). */
         fun parseFailedAction(json: String): String? {
