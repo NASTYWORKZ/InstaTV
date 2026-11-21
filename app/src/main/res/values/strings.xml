@@ -1,4 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">InstaTV</string>
+
+    <string name="legend_none">"◀ ▶ Reels    ▼ Comments    ▲ Menu    OK Pause    Hold OK Pointer"</string>
+    <string name="legend_panel">"▲ ▼ Move    OK Select    Back Close"</string>
+    <string name="legend_pointer">"◀ ▲ ▼ ▶ Move    OK Click    Back Exit pointer"</string>
+
+    <string name="toast_not_found">Couldn\'t find %1$s, try pointer mode (hold OK)</string>
+
+    <string name="btn_like">Like</string>
+    <string name="btn_save">Save</string>
+    <string name="btn_save_to">Save to…</string>
+    <string name="no_comments">No comments loaded</string>
+
+    <string name="menu_reels">Reels</string>
+    <string name="menu_search">Search</string>
+    <string name="menu_collections">Collections</string>
+    <string name="menu_refresh">Refresh</string>
+    <string name="menu_loading">Loading…</string>
+    <string name="menu_no_collections">No collections found</string>
 </resources>

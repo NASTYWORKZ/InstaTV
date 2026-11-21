@@ -1,5 +1,99 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@android:color/black" />
+    android:background="@android:color/black">
+
+    <WebView
+        android:id="@+id/web"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:focusable="false"
+        android:focusableInTouchMode="false" />
+
+    <!-- Left panel: Reels, Search, collections -->
+    <LinearLayout
+        android:id="@+id/menuPanel"
+        android:layout_width="360dp"
+        android:layout_height="match_parent"
+        android:layout_gravity="start"
+        android:layout_marginBottom="@dimen/legend_height"
+        android:background="@color/panel_bg"
+        android:orientation="vertical"
+        android:padding="16dp"
+        android:visibility="gone">
+
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/menuList"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
+    </LinearLayout>
+
+    <!-- Right panel: Like / Save / Save to..., then comments -->
+    <LinearLayout
+        android:id="@+id/commentsPanel"
+        android:layout_width="420dp"
+        android:layout_height="match_parent"
+        android:layout_gravity="end"
+        android:layout_marginBottom="@dimen/legend_height"
+        android:background="@color/panel_bg"
+        android:orientation="vertical"
+        android:padding="16dp"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/btnLike"
+                style="@style/PanelButton"
+                android:text="@string/btn_like" />
+
+            <TextView
+                android:id="@+id/btnSave"
+                style="@style/PanelButton"
+                android:text="@string/btn_save" />
+
+            <TextView
+                android:id="@+id/btnSaveTo"
+                style="@style/PanelButton"
+                android:text="@string/btn_save_to" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/commentsEmpty"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:padding="16dp"
+            android:text="@string/no_comments"
+            android:textColor="#B3FFFFFF"
+            android:textSize="18sp" />
+
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/commentsList"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/legend"
+        android:layout_width="match_parent"
+        android:layout_height="@dimen/legend_height"
+        android:layout_gravity="bottom"
+        android:background="#99000000"
+        android:gravity="center"
+        android:textColor="#E6FFFFFF"
+        android:textSize="16sp" />
+
+    <ImageView
+        android:id="@+id/cursor"
+        android:layout_width="32dp"
+        android:layout_height="32dp"
+        android:contentDescription="@null"
+        android:src="@drawable/cursor"
+        android:visibility="gone" />
+</FrameLayout>
