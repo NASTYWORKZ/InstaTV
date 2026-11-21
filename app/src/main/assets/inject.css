@@ -24,14 +24,20 @@ html:not([data-instatv-page="login"]) div:has(> a[href*="apps.apple.com"]),
   display: none !important;
 }
 
-/* Reel video centred at full height. */
-html[data-instatv-page="reel"] video,
-html[data-instatv-page="post"] video {
-  height: 100vh !important;
-  max-height: 100vh !important;
-  width: 100% !important;
-  object-fit: contain !important;
-  background: #000 !important;
+/* Mobile bottom nav bar (Home / Explore / Reels / Direct / profile): the only element holding all
+   three links. Hidden, not removed, so inject.js can still read the profile link. */
+html:not([data-instatv-page="login"]) div:has(a[href="/explore/"]):has(a[href="/reels/"]):has(a[href^="/direct/"]):not(:has(main)) {
+  display: none !important;
+}
+
+/* Reels feed: the scroller (tagged by inject.js) and each item use the full viewport height, so the
+   video runs edge to edge where the nav bar used to be. */
+html[data-instatv-page="reel"] [data-instatv-scroller] {
+  height: 100% !important;
+  max-height: none !important;
+}
+html[data-instatv-page="reel"] [data-instatv-scroller] > div {
+  height: 100% !important;
 }
 
 /* The site's own action column / overlay on reels: the native panel replaces it.
@@ -43,8 +49,13 @@ html[data-instatv-page="reel"] div:has(svg[aria-label="Like"], svg[aria-label="U
 
 /* Instagram's comment sheet while the native comments panel is open: invisible, still scrapeable.
    inject.js marks only a dialog that holds the comment composer and profile links. */
-html[data-instatv-comments="1"] [data-instatv-sheet] {
+html[data-instatv-comments="1"] [data-instatv-sheet],
+html[data-instatv-comments="1"] [role="presentation"]:has(textarea),
+html[data-instatv-closing="1"] [data-instatv-sheet],
+html[data-instatv-closing="1"] [role="presentation"]:has(textarea) {
   opacity: 0 !important;
+}
+html[data-instatv-comments="1"] [data-instatv-sheet] {
   pointer-events: none !important;
 }
 html[data-instatv-comments="1"][data-instatv-page="comments"] body {

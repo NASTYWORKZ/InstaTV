@@ -16,8 +16,9 @@
     searchLink: 'a[href="/explore/search/"]',
     exploreLink: 'a[href="/explore/"]',
     reelsLink: 'a[href="/reels/"]',
-    profileLink: 'a[href^="/"] svg[aria-label="Profile"]',   // navigation Profile link only, never avatars
+    directLink: 'a[href^="/direct/"]',       // with explore + reels links: identifies the bottom nav bar
     dialog: '[role="dialog"]',
+    sheet: '[role="dialog"], [role="presentation"]',   // the mobile comment sheet is a fixed role=presentation layer
     composer: 'textarea, input, [contenteditable="true"], [role="textbox"]',
     clickable: 'button, [role="button"], a',
     savedLink: 'a[href*="/saved/"]',
@@ -34,6 +35,7 @@
     username: /^[A-Za-z0-9._]{1,30}$/,
     commentsPath: /\/comments\/?$/,
     savedPath: /^\/[A-Za-z0-9._]{1,30}\/saved\/?$/,
+    collectionHref: /^\/[A-Za-z0-9._]{1,30}\/saved\/(all-posts|[^/]+\/\d+)\/?$/,
     reservedPaths: /^\/(explore|reels|reel|p|accounts|direct|stories|about|legal|developer|web|challenge)\//
   };
 
@@ -43,6 +45,7 @@
     if (SEL.commentsPath.test(p)) return 'comments';
     if (/^\/(reels?)\//.test(p)) return 'reel';
     if (/^\/p\//.test(p)) return 'post';
+    if (SEL.savedPath.test(p)) return 'saved';
     return 'other';
   }
   function markPage() {
@@ -128,14 +131,47 @@
     return t === 'reel' || t === 'post';
   }
 
+  /** The reels feed scroller: scrollable ancestor of the current video inside <main>; tagged for inject.css. */
+  function tagScroller() {
+    var v = currentVideo();
+    if (!v || !v.closest('main')) return null;
+    var sc = scrollableAncestor(v);
+    if (sc === document.scrollingElement || sc === document.documentElement || !sc.closest('main')) return null;
+    if (!sc.hasAttribute('data-instatv-scroller')) {
+      all('[data-instatv-scroller]').forEach(function (o) { o.removeAttribute('data-instatv-scroller'); });
+      sc.setAttribute('data-instatv-scroller', '1');
+    }
+    return sc;
+  }
+
+  /** Scrolls exactly one item (= one scroller height), snapped to item boundaries. */
   function step(dir) {
     var v = currentVideo();
     if (!v) return false;
-    var sc = scrollableAncestor(v);
-    var h = sc === document.scrollingElement || sc === document.documentElement ? innerHeight : sc.clientHeight;
-    sc.scrollBy({ top: dir * h, left: 0, behavior: 'instant' });
+    var sc = tagScroller() || scrollableAncestor(v);
+    var page = sc === document.scrollingElement || sc === document.documentElement;
+    var h = page ? innerHeight : sc.clientHeight;
+    if (h <= 0) return false;
+    var target = Math.max(0, (Math.round(sc.scrollTop / h) + dir) * h);
+    sc.scrollTo({ top: target, left: 0, behavior: 'instant' });
     return true;
   }
+
+  // ---- sound: the current video plays unmuted, every other one stays muted (pause is never touched) ----
+  function keepAudio() {
+    var t = pageType();
+    if (t !== 'reel' && t !== 'post') return;
+    var cur = currentVideo();
+    all('video').forEach(function (v) {
+      if (v === cur) {
+        if (v.muted) v.muted = false;
+        if (v.volume < 1) v.volume = 1;
+      } else if (!v.muted) {
+        v.muted = true;
+      }
+    });
+  }
+  function onMediaEvent() { try { keepAudio(); } catch (e) {} }
 
   function findByText(re, root) {
     return all(SEL.clickable, root).filter(function (b) {
@@ -151,10 +187,23 @@
     return ds.length ? ds[ds.length - 1] : null;
   }
 
+  /** The bottom nav bar: smallest ancestor of the Explore link that also holds the Reels and Direct links. */
+  function navBar() {
+    var e = document.querySelector(SEL.exploreLink);
+    while (e && e !== document.body) {
+      if (e.querySelector(SEL.reelsLink) && e.querySelector(SEL.directLink)) return e;
+      e = e.parentElement;
+    }
+    return null;
+  }
+
+  /** The logged-in user's name, from the profile link in the nav bar. */
   function myUsername() {
-    var links = all(SEL.profileLink).map(function (n) { return n.closest('a'); });
+    var nav = navBar();
+    if (!nav) return null;
+    var links = all('a[href]', nav);
     for (var i = 0; i < links.length; i++) {
-      var m = links[i] && SEL.usernameHref.exec(links[i].getAttribute('href') || '');
+      var m = SEL.usernameHref.exec(links[i].getAttribute('href') || '');
       if (m && !SEL.reservedPaths.test(m[0])) return m[1];
     }
     return null;
@@ -167,7 +216,7 @@
     var sheet = document.querySelector('[data-instatv-sheet]');
     if (sheet) return sheet;
     if (SEL.commentsPath.test(location.pathname)) return document.querySelector('main') || document.body;
-    return topDialog();
+    return findCommentSheet() || topDialog();
   }
 
   /** Comment content: the "Add a comment" composer plus at least one profile link. */
@@ -182,20 +231,45 @@
     return composer && profile;
   }
 
-  /** Marks the dialog that appears within 3s after opening comments, but only if it is the comment sheet. */
-  function markNewSheet(before) {
+  /** Outermost visible dialog / presentation layer that is the comment sheet, or null. */
+  function findCommentSheet() {
+    var found = null;
+    all(SEL.sheet).forEach(function (d) {
+      if (found && found.contains(d)) return;
+      var r = d.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0 && isCommentSheet(d)) found = d;
+    });
+    return found;
+  }
+
+  /** Marks the comment sheet that appears within 4s after opening comments (never any other dialog). */
+  function markNewSheet() {
     var started = Date.now();
     var timer = setInterval(function () {
       try {
-        var fresh = all(SEL.dialog).filter(function (d) { return before.indexOf(d) < 0 && isCommentSheet(d); });
-        if (fresh.length) {
-          fresh[fresh.length - 1].setAttribute('data-instatv-sheet', '1');
+        var d = findCommentSheet();
+        if (d) {
+          d.setAttribute('data-instatv-sheet', '1');
           clearInterval(timer);
-        } else if (Date.now() - started > 3000) {
+        } else if (Date.now() - started > 4000) {
           clearInterval(timer);
         }
       } catch (e) { clearInterval(timer); }
     }, 150);
+  }
+
+  /** A tap on the sheet's backdrop (above its content) closes Instagram's mobile sheet. */
+  function tapBackdrop(d) {
+    var x = innerWidth / 2, y = 4;
+    var el = document.elementFromPoint(x, y);
+    if (!el || !d.contains(el) || el.closest('form, textarea, a, button')) return false;
+    var o = { bubbles: true, cancelable: true, clientX: x, clientY: y, pointerId: 1, pointerType: 'touch', isPrimary: true, view: window };
+    el.dispatchEvent(new PointerEvent('pointerdown', o));
+    el.dispatchEvent(new MouseEvent('mousedown', o));
+    el.dispatchEvent(new PointerEvent('pointerup', o));
+    el.dispatchEvent(new MouseEvent('mouseup', o));
+    el.dispatchEvent(new MouseEvent('click', o));
+    return true;
   }
 
   function scrapeComments() {
@@ -269,7 +343,7 @@
     all(SEL.savedLink, doc).forEach(function (a) {
       if (out.length >= 100) return;
       var href = a.getAttribute('href') || '';
-      if (href.indexOf(base) !== 0 || href === base || href === base.slice(0, -1)) return;
+      if (href.indexOf(base) !== 0 || !SEL.collectionHref.test(href)) return;
       var raw = (a.innerText || a.textContent || '').trim().split(/\n/)[0];
       var name = (raw || a.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
       if (!name) {
@@ -284,40 +358,20 @@
     return out;
   }
 
+  /** Only on the user's own saved page (shown in the wide layout, see MainActivity); waits until the list is stable. */
   function collections() {
-    var here = SEL.savedPath.exec(location.pathname);
-    if (here) {
-      var u = location.pathname.split('/')[1];
-      post('collections', scrapeCollections(document, u));
-      return;
-    }
-    var user = myUsername();
-    if (!user) return false;
-    var old = document.getElementById('instatv-saved-frame');
-    if (old) old.remove();
-    var f = document.createElement('iframe');
-    f.id = 'instatv-saved-frame';
-    f.setAttribute('aria-hidden', 'true');
-    f.style.cssText = 'position:fixed;left:-10000px;top:0;width:420px;height:900px;opacity:0;pointer-events:none;border:0;';
-    f.src = '/' + encodeURIComponent(user) + '/saved/';
+    if (!SEL.savedPath.test(location.pathname)) return false;
+    var user = location.pathname.split('/')[1];
     var started = Date.now(), lastCount = -1, stable = 0;
-    function finish(items) {
-      clearInterval(timer);
-      post('collections', items);
-      try { f.remove(); } catch (e) {}
-    }
     var timer = setInterval(function () {
       try {
-        var doc = f.contentDocument;
-        var items = doc ? scrapeCollections(doc, user) : [];
+        var items = scrapeCollections(document, user);
         stable = items.length > 0 && items.length === lastCount ? stable + 1 : 0;
         lastCount = items.length;
-        if (stable >= 2 || Date.now() - started > 12000) finish(items);
-      } catch (e) {
-        finish([]);   // cross-origin redirect (e.g. login) or blocked frame
-      }
+        if (stable >= 3 || Date.now() - started > 10000) { clearInterval(timer); post('collections', items); }
+      } catch (e) { clearInterval(timer); post('collections', []); }
     }, 500);
-    document.body.appendChild(f);
+    return true;
   }
 
   // ---- playlist ----
@@ -347,6 +401,9 @@
         if (still === 0 && out.length > 0) {   // grew: scroll to load more of the grid
           var se = document.scrollingElement || document.documentElement;
           se.scrollTop = se.scrollHeight;
+          var last = all(SEL.postLink).pop();
+          var sc = last && scrollableAncestor(last);
+          if (sc && sc !== se) sc.scrollTop = sc.scrollHeight;
         }
       } catch (e) {
         clearInterval(timer);
@@ -403,23 +460,28 @@
     openComments: function () {
       var el = inCurrentReel(SEL.comment);
       if (!el) return false;
-      var before = all(SEL.dialog);
+      all('[data-instatv-sheet]').forEach(function (d) { d.removeAttribute('data-instatv-sheet'); });
       setCommentsMode(true);
-      click(el);
-      markNewSheet(before);
+      if (!findCommentSheet()) click(el);
+      markNewSheet();
       return true;
     },
     closeOverlay: function () {
       stopComments();
       var wasOpen = document.documentElement.hasAttribute('data-instatv-comments');
       setCommentsMode(false);
-      if (!wasOpen) return true;        // nothing of ours is open
+      if (!wasOpen && !document.querySelector('[data-instatv-sheet]')) return true;   // nothing of ours is open
       if (SEL.commentsPath.test(location.pathname)) { history.back(); return true; }
       // Only ever close the sheet we opened, never login / consent / collection-picker dialogs.
       var d = document.querySelector('[data-instatv-sheet]');
       if (!d) return true;
       d.removeAttribute('data-instatv-sheet');
       if (!isCommentSheet(d)) return true;   // re-check: never act on anything but the comment sheet
+      // Stay invisible while closing, but let the backdrop take the tap.
+      var html = document.documentElement;
+      html.setAttribute('data-instatv-closing', '1');
+      setTimeout(function () { html.removeAttribute('data-instatv-closing'); }, 1200);
+      if (tapBackdrop(d)) return true;
       var c = all(SEL.close, d)[0];
       if (c) return click(c);
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
@@ -453,7 +515,18 @@
       if (!b.hasAttribute('data-instatv-hide') && SEL.appBannerText.test(text(b))) b.setAttribute('data-instatv-hide', '1');
     });
   }
-  setInterval(function () { try { markPage(); tagBanners(); } catch (e) {} }, 1000);
+  setInterval(function () {
+    try {
+      markPage();
+      tagBanners();
+      if (pageType() === 'reel') tagScroller();
+      keepAudio();
+    } catch (e) {}
+  }, 400);
+  document.addEventListener('play', onMediaEvent, true);
+  document.addEventListener('playing', onMediaEvent, true);
+  document.addEventListener('loadeddata', onMediaEvent, true);
+  document.addEventListener('volumechange', function () { setTimeout(onMediaEvent, 0); }, true);
 
   function guard(fn) {
     return function () {
@@ -469,6 +542,7 @@
     }),
     comments: guard(comments),
     collections: guard(collections),
-    playlist: guard(playlist)
+    playlist: guard(playlist),
+    username: guard(function () { return myUsername() || ''; })
   };
 })();

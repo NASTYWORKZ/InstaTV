@@ -2,9 +2,9 @@
 <resources>
     <string name="app_name">InstaTV</string>
 
-    <string name="legend_none">"◀ ▶ Reels    ▼ Comments    ▲ Menu    OK Pause    Hold OK Pointer"</string>
+    <string name="legend_none">"▲ ▼ Reels    ◀ Menu    ▶ Comments\nOK Pause    Hold OK Pointer"</string>
     <string name="legend_panel">"▲ ▼ Move    OK Select    Back Close"</string>
-    <string name="legend_pointer">"◀ ▲ ▼ ▶ Move    OK Click    Back Exit pointer"</string>
+    <string name="legend_pointer">"◀ ▲ ▼ ▶ Move    OK Click\nBack Exit pointer"</string>
 
     <string name="toast_not_found">Couldn\'t find %1$s, try pointer mode (hold OK)</string>
 
@@ -16,7 +16,10 @@
     <string name="menu_reels">Reels</string>
     <string name="menu_search">Search</string>
     <string name="menu_collections">Collections</string>
-    <string name="menu_refresh">Refresh</string>
+    <string name="menu_refresh">Refresh collections</string>
+    <string name="menu_load_collections">Load collections</string>
+    <string name="toast_loading_collections">Loading your collections…</string>
     <string name="menu_loading">Loading…</string>
     <string name="menu_no_collections">No collections found</string>
+    <string name="menu_not_loaded">Not loaded yet</string>
 </resources>

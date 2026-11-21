@@ -1,8 +1,10 @@
 package com.instatv.app
 
 import android.content.pm.ApplicationInfo
+import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
+import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -12,9 +14,12 @@ import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 
@@ -39,13 +44,17 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener {
     private var playlist: Playlist? = null
     private var collectionPending = false     // a collection page is loading; ask for its links when it finishes
     private var playlistRequested = false     // accept exactly one onPlaylist reply
-    private var collections: List<PageBridge.Collection>? = null   // null = loading
-    private var collectionsRequested = false
+    private var collections: List<PageBridge.Collection>? = null   // null = never loaded
 
     private var okDown = false
     private var okLongFired = false
     private var textEntryLeft = false
     private var toast: Toast? = null
+    private var column: ColumnGeometry? = null
+    private var lastHomeRedirect = 0L
+    private lateinit var ambient: AmbientController
+    private var collectionsLoading = false    // the WebView is on the saved page only to read collection names
+    private var hintHide: Runnable? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -55,13 +64,13 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener {
         setContentView(R.layout.activity_main)
         imm = getSystemService(InputMethodManager::class.java)
 
-        web = findViewById(R.id.web)
         menuPanel = findViewById(R.id.menuPanel)
         commentsPanel = findViewById(R.id.commentsPanel)
         menuList = findViewById(R.id.menuList)
         commentsEmpty = findViewById(R.id.commentsEmpty)
         btnLike = findViewById(R.id.btnLike)
         legend = findViewById(R.id.legend)
+        web = createColumnWebView()
 
         menuList.layoutManager = LinearLayoutManager(this)
         menuList.adapter = menuAdapter
@@ -75,8 +84,13 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener {
 
         setupWebView()
         bridge = PageBridge(web, this)
-        pointer = PointerController(findViewById(R.id.cursor), web)
+        pointer = PointerController(findViewById(R.id.cursor), web) { column }
+        ambient = AmbientController(this, findViewById(R.id.ambientLeft), findViewById(R.id.ambientRight), { column }) {
+            UrlPolicy.isVideoPage(web.url) && !collectionsLoading
+        }
+        collections = loadCachedCollections()
         setState(UiState())
+        showHint()
         web.loadUrl(START_URL)
     }
 
@@ -90,7 +104,11 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener {
             allowContentAccess = false
             javaScriptCanOpenWindowsAutomatically = false
             setSupportMultipleWindows(false)
+            useWideViewPort = true          // honour the viewport meta set by installViewport
+            loadWithOverviewMode = false
+            setSupportZoom(false)
         }
+        column?.let { installViewport(it) }
         CookieManager.getInstance().apply {
             setAcceptCookie(true)
             setAcceptThirdPartyCookies(web, true)
@@ -106,7 +124,9 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener {
             }
 
             override fun onPageFinished(view: WebView, url: String?) {
+                if (redirectHomeToReels(url)) return
                 if (isInstagramPage(url)) bridge.inject()
+                if (collectionsLoading && UrlPolicy.isSavedRoot(url)) bridge.requestCollections()
                 if (collectionPending) {
                     collectionPending = false
                     playlistRequested = true
@@ -115,6 +135,7 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener {
             }
 
             override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+                if (redirectHomeToReels(url)) return
                 if (isInstagramPage(url)) bridge.inject()
             }
 
@@ -123,6 +144,59 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener {
                 return true
             }
         }
+    }
+
+    /**
+     * Creates the WebView as a centred phone-shaped column (full height, 9:16). Its page viewport
+     * is forced to a 412-CSS-px phone layout (see [installViewport]). Side panels and the legend
+     * are sized to the black space beside it.
+     */
+    private fun createColumnWebView(): WebView {
+        val dm = resources.displayMetrics
+        val g = ColumnGeometry.compute(dm.widthPixels, dm.heightPixels, dm.density)
+        column = g
+        val w = WebView(this).apply {
+            id = R.id.web
+            isFocusable = false
+            isFocusableInTouchMode = false
+            setBackgroundColor(Color.BLACK)
+        }
+        findViewById<FrameLayout>(R.id.webHost).addView(w, FrameLayout.LayoutParams(g.width, g.height, Gravity.CENTER))
+        for (v in listOf<View>(menuPanel, commentsPanel, findViewById(R.id.ambientLeft), findViewById(R.id.ambientRight))) {
+            v.layoutParams = v.layoutParams.also { it.width = g.side }
+        }
+        return w
+    }
+
+    /** Keeps <meta name=viewport> at the column's phone layout from document start on. */
+    private fun installViewport(g: ColumnGeometry) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+        // The user's saved page uses the wide (desktop) layout: only that one lists collections by name.
+        val js = "(function(){var N=" + org.json.JSONObject.quote(g.viewportContent()) + ",W=" +
+            org.json.JSONObject.quote(g.viewportContent(ColumnGeometry.WIDE_CSS_WIDTH)) + ";" +
+            "var R=new RegExp('^/[A-Za-z0-9._]{1,30}/saved/?$');" +
+            "function fix(){var C=R.test(location.pathname)?W:N;" +
+            "var ms=document.querySelectorAll('meta[name=viewport]');" +
+            "if(!ms.length){var h=document.head||document.documentElement;if(!h)return;" +
+            "var m=document.createElement('meta');m.name='viewport';h.appendChild(m);ms=[m];}" +
+            "for(var i=0;i<ms.length;i++)if(ms[i].getAttribute('content')!==C)ms[i].setAttribute('content',C);}" +
+            "fix();var o=new MutationObserver(fix);" +
+            "o.observe(document,{childList:true,subtree:true,attributes:true,attributeFilter:['content']});" +
+            "document.addEventListener('DOMContentLoaded',function(){fix();o.disconnect();" +
+            "o.observe(document.head,{childList:true,subtree:true,attributes:true,attributeFilter:['content']});});" +
+            "})();"
+        WebViewCompat.addDocumentStartJavaScript(web, js, setOf("https://www.instagram.com"))
+    }
+
+    /** The home feed ("/", e.g. right after login) is replaced by Reels; rate-limited so it can never loop. */
+    private fun redirectHomeToReels(url: String?): Boolean {
+        if (!UrlPolicy.isHomePage(url)) return false
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - lastHomeRedirect < 3000) return false
+        lastHomeRedirect = now
+        stopPlaylist()
+        web.loadUrl(START_URL)
+        return true
     }
 
     /** Page JS and CSS are injected only into pages on instagram.com or one of its subdomains. */
@@ -148,6 +222,14 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener {
         val key = KEYS[code] ?: return super.dispatchKeyEvent(event)
         val action = KeyRouter.route(state, key)
         if (action == Action.PANEL_NAV) return super.dispatchKeyEvent(event)
+        if (action == Action.PANEL_NAV_OR_CLOSE) {
+            val panel = if (state.panel == Panel.MENU) menuPanel else commentsPanel
+            val f = currentFocus
+            val target = f?.focusSearch(View.FOCUS_LEFT)
+            if (f != null && target != null && isInside(target, panel)) return super.dispatchKeyEvent(event)
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) closePanel()
+            return true
+        }
         if (event.action == KeyEvent.ACTION_DOWN &&
             (event.repeatCount == 0 || action == Action.POINTER_MOVE)
         ) perform(action, key)
@@ -186,17 +268,18 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener {
         when (action) {
             Action.NEXT_REEL -> {
                 val p = playlist
-                if (p != null) p.next()?.let { web.loadUrl(it) } else bridge.act("next")
+                if (p != null) p.next()?.let { web.loadUrl(it) } else stepReel(next = true)
             }
             Action.PREV_REEL -> {
                 val p = playlist
-                if (p != null) p.prev()?.let { web.loadUrl(it) } else bridge.act("prev")
+                if (p != null) p.prev()?.let { web.loadUrl(it) } else stepReel(next = false)
             }
             Action.TOGGLE_PLAY -> bridge.act("togglePlay")
             Action.OPEN_COMMENTS -> openComments()
             Action.OPEN_MENU -> openMenu()
             Action.CLOSE_PANEL -> closePanel()
             Action.PANEL_NAV -> currentFocus?.performClick()   // only OK reaches here; D-pad goes to super
+            Action.PANEL_NAV_OR_CLOSE -> Unit                  // handled in dispatchKeyEvent
             Action.POINTER_MOVE -> pointer.move(key)
             Action.POINTER_CLICK -> {
                 textEntryLeft = false
@@ -205,6 +288,14 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener {
             Action.TOGGLE_POINTER -> setPointer(!state.pointer)
             Action.PAGE_BACK -> pageBack()
         }
+    }
+
+    /**
+     * The mobile reels feed pages with its own touch gesture (items are transformed, the scroller
+     * does not scroll), so a real swipe is sent to the WebView. Elsewhere the page layer scrolls.
+     */
+    private fun stepReel(next: Boolean) {
+        if (UrlPolicy.isReelsFeed(web.url)) pointer.swipe(up = next) else bridge.act(if (next) "next" else "prev")
     }
 
     private fun isTextEntry(): Boolean =
@@ -221,6 +312,7 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener {
     // ---- state, panels, pointer ----
 
     private fun setState(s: UiState) {
+        val changed = s != state
         state = s
         legend.setText(
             when {
@@ -229,6 +321,20 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener {
                 else -> R.string.legend_none
             },
         )
+        if (changed) showHint()
+    }
+
+    /** Shows the key hint in the side space (away from an open left panel) for a few seconds, then fades it. */
+    private fun showHint() {
+        val lp = legend.layoutParams as FrameLayout.LayoutParams
+        val g = if (state.panel == Panel.MENU) Gravity.BOTTOM or Gravity.END else Gravity.BOTTOM or Gravity.START
+        if (lp.gravity != g) legend.layoutParams = lp.also { it.gravity = g }
+        legend.animate().cancel()
+        legend.alpha = 1f
+        hintHide?.let { legend.removeCallbacks(it) }
+        hintHide = Runnable { legend.animate().alpha(0f).setDuration(600).start() }.also {
+            legend.postDelayed(it, HINT_MS)
+        }
     }
 
     private fun setPointer(on: Boolean) {
@@ -254,7 +360,7 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener {
     private fun openMenu() {
         slideIn(menuPanel, fromRight = false)
         setState(state.copy(panel = Panel.MENU))
-        if (!collectionsRequested) requestCollections() else renderMenu()
+        renderMenu()
         menuList.scrollToPosition(0)
         menuList.post { menuList.getChildAt(0)?.requestFocus() }
     }
@@ -269,6 +375,15 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener {
             }
         }
         setState(state.copy(panel = Panel.NONE))
+    }
+
+    private fun isInside(v: View, parent: View): Boolean {
+        var p: Any? = v
+        while (p is View) {
+            if (p === parent) return true
+            p = p.parent
+        }
+        return false
     }
 
     private fun slideIn(v: View, fromRight: Boolean) {
@@ -286,11 +401,25 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener {
             .withEndAction { v.visibility = View.GONE }.start()
     }
 
+    /**
+     * Collection names are only listed on the user's saved page in the wide layout, so the WebView
+     * goes there briefly, reads them (onCollections), caches them and returns to Reels.
+     */
     private fun requestCollections() {
-        collectionsRequested = true
-        collections = null
-        renderMenu()
-        bridge.requestCollections()
+        val js = "(function(){try{return window.InstaTV?InstaTV.username():''}catch(e){return ''}})()"
+        web.evaluateJavascript(js) { r ->
+            val user = r?.trim('"') ?: ""
+            if (!USERNAME.matches(user)) {
+                onActionFailed("collections")
+            } else {
+                stopPlaylist()
+                closePanel()
+                collectionsLoading = true
+                showToast(getString(R.string.toast_loading_collections))
+                web.loadUrl("https://www.instagram.com/" + user + "/saved/")
+                web.postDelayed({ if (collectionsLoading) onActionFailed("collections") }, COLLECTIONS_TIMEOUT_MS)
+            }
+        }
     }
 
     private fun renderMenu() {
@@ -298,15 +427,37 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener {
             PanelAdapter.Row(getString(R.string.menu_reels), key = ROW_REELS),
             PanelAdapter.Row(getString(R.string.menu_search), key = ROW_SEARCH),
             PanelAdapter.Row(getString(R.string.menu_collections), header = true),
-            PanelAdapter.Row(getString(R.string.menu_refresh), key = ROW_REFRESH),
         )
         val c = collections
         when {
-            c == null -> rows.add(PanelAdapter.Row(getString(R.string.menu_loading), header = true))
+            collectionsLoading -> rows.add(PanelAdapter.Row(getString(R.string.menu_loading), header = true))
+            c == null -> rows.add(PanelAdapter.Row(getString(R.string.menu_not_loaded), header = true))
             c.isEmpty() -> rows.add(PanelAdapter.Row(getString(R.string.menu_no_collections), header = true))
             else -> c.forEach { rows.add(PanelAdapter.Row(it.name, key = it.url)) }
         }
+        val refresh = if (c.isNullOrEmpty()) R.string.menu_load_collections else R.string.menu_refresh
+        rows.add(PanelAdapter.Row(getString(refresh), key = ROW_REFRESH))
         menuAdapter.submit(rows)
+    }
+
+    private fun loadCachedCollections(): List<PageBridge.Collection>? {
+        val json = getPreferences(MODE_PRIVATE).getString(PREF_COLLECTIONS, null) ?: return null
+        return try {
+            PageBridge.parseCollections(json)
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private fun saveCollections(items: List<PageBridge.Collection>) {
+        val arr = org.json.JSONArray()
+        items.forEach { arr.put(org.json.JSONObject().put("name", it.name).put("url", it.url)) }
+        getPreferences(MODE_PRIVATE).edit().putString(PREF_COLLECTIONS, arr.toString()).apply()
+    }
+
+    private fun showToast(text: String) {
+        toast?.cancel()
+        toast = Toast.makeText(this, text, Toast.LENGTH_SHORT).also { it.show() }
     }
 
     private fun onMenuRow(row: PanelAdapter.Row) {
@@ -361,9 +512,12 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener {
     }
 
     override fun onCollections(items: List<PageBridge.Collection>) {
+        if (!collectionsLoading) return
+        collectionsLoading = false
         collections = items
-        if (items.isEmpty()) collectionsRequested = false   // try again on next open
-        renderMenu()
+        if (items.isNotEmpty()) saveCollections(items)
+        web.loadUrl(START_URL)
+        openMenu()
     }
 
     override fun onPlaylist(urls: List<String>) {
@@ -382,14 +536,14 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener {
         when (name) {
             "playlist" -> playlistRequested = false
             "collections" -> {
-                collectionsRequested = false
-                collections = emptyList()
+                val wasLoading = collectionsLoading
+                collectionsLoading = false
+                if (collections == null) collections = loadCachedCollections() ?: emptyList()
+                if (wasLoading) web.loadUrl(START_URL)
                 renderMenu()
             }
         }
-        toast?.cancel()
-        toast = Toast.makeText(this, getString(R.string.toast_not_found, PageBridge.label(name)), Toast.LENGTH_SHORT)
-            .also { it.show() }
+        showToast(getString(R.string.toast_not_found, PageBridge.label(name)))
     }
 
     // ---- lifecycle ----
@@ -397,10 +551,12 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener {
     override fun onResume() {
         super.onResume()
         web.onResume()
+        ambient.start()
     }
 
     override fun onPause() {
         CookieManager.getInstance().flush()
+        ambient.stop()
         web.onPause()
         super.onPause()
     }
@@ -413,10 +569,14 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener {
     private companion object {
         const val START_URL = "https://www.instagram.com/reels/"
         const val USER_AGENT = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 " +
-            "(KHTML, like Gecko) Chrome/142.0.0.0 Mobile Safari/537.36"
+            "(KHTML, like Gecko) Chrome/157.0.0.0 Mobile Safari/537.36"
         const val ROW_REELS = "row:reels"
         const val ROW_SEARCH = "row:search"
         const val ROW_REFRESH = "row:refresh"
+        const val PREF_COLLECTIONS = "collections"
+        const val HINT_MS = 4000L
+        const val COLLECTIONS_TIMEOUT_MS = 25_000L
+        val USERNAME = Regex("^[A-Za-z0-9._]{1,30}$")
 
         val KEYS = mapOf(
             KeyEvent.KEYCODE_DPAD_LEFT to Key.LEFT,

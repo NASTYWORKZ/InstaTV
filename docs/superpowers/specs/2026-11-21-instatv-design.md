@@ -32,14 +32,16 @@ A personal, sideloaded app for Android TV and Fire TV that makes Instagram usabl
   - **Right panel**: Like, Save, Save to collection at the top; comments scrolling underneath.
   - **Left panel**: Reels, Search, and the user's collections listed by name; picking one plays its saved reels.
 - **Button legend (user's decision)**: a small always-visible hint strip, in the style of YouTube Shorts on Android TV, e.g. `◀ ▶ Reels   ▼ Comments   ▲ Menu   OK Pause`. It changes to match the open panel.
-- **Remote mapping (user's decision, except Up which is assumed)**:
-  - Left / Right: previous / next reel
-  - Down: open the right panel (actions + comments)
-  - Up: open the left panel (Reels, Search, collections). Assumed: the user wrote "down" for both panels.
+- **Remote mapping (user's decision, revised 2026-11-21 after the first device run)**:
+  - Up / Down: previous / next reel
+  - Right: open the right panel (actions + comments)
+  - Left: open the left panel (Reels, Search, collections)
   - OK: play/pause
   - Back: close open panel, else go back a page, else exit
-  - Play/Pause, Rewind/Fast-forward keys: play/pause, previous/next
-  - Inside a panel: Up/Down move through it, OK selects, Left/Right move along the action row, Back closes
+  - Play/Pause, Rewind/Fast-forward and Previous/Next media keys: play/pause, previous/next reel
+  - Inside a panel: Up/Down move through it, OK selects, Back closes. Pressing toward the video closes it: Right in the left panel, Left at the left edge of the right panel.
+  - Pointer mode (hold OK or Menu): D-pad moves the cursor, OK taps, Back leaves pointer mode.
+- **Layout (revised)**: the WebView is a centred phone-shaped column (full height, 9:16) with a 412-CSS-px phone viewport, so Instagram serves its mobile layout. The sides show a blurred, darkened copy of the current frame (ambient). Panels open in the side space and never cover the reel. Instagram's bottom bar is hidden. The button legend is a hint that shows for about 4 s at start, when a panel opens and when pointer mode toggles, then fades.
 - **Search**: opens Instagram's search with the TV on-screen keyboard; results are navigated in pointer mode in the first version.
 - **Pointer mode**: long-press OK (or Menu) toggles an on-screen cursor moved by the D-pad that sends real taps to the page. This covers login, pop-ups, and anything the injected actions miss.
 - **Failure feedback**: if an action cannot find its control, show a short toast ("Couldn't find Save, try pointer mode") instead of failing silently.

@@ -25,4 +25,36 @@ object UrlPolicy {
             false
         }
     }
+
+    /** https://www.instagram.com/ (any query, e.g. ?next=... after login): the home feed. */
+    fun isHomePage(url: String?): Boolean {
+        if (!isInstagramContentUrl(url)) return false
+        return try {
+            val p = URI(url).rawPath
+            p.isNullOrEmpty() || p == "/"
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    /** Reels feed, a single reel or a post: pages that show a playing video. */
+    fun isVideoPage(url: String?): Boolean = path(url)?.let { VIDEO_PATH.containsMatchIn(it) } ?: false
+
+    /** The user's own saved page root, https://www.instagram.com/<user>/saved/ (lists collections). */
+    fun isSavedRoot(url: String?): Boolean = path(url)?.let { SAVED_ROOT.matches(it) } ?: false
+
+    /** The Reels feed (https://www.instagram.com/reels/ or /reels/<id>/). */
+    fun isReelsFeed(url: String?): Boolean = path(url)?.startsWith("/reels/") ?: false
+
+    private fun path(url: String?): String? {
+        if (!isInstagramContentUrl(url)) return null
+        return try {
+            URI(url).rawPath
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private val VIDEO_PATH = Regex("^/(reels?|p)/")
+    private val SAVED_ROOT = Regex("^/[A-Za-z0-9._]{1,30}/saved/?$")
 }

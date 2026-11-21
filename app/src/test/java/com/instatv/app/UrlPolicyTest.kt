@@ -40,4 +40,37 @@ class UrlPolicyTest {
         assertFalse(UrlPolicy.isInstagramContentUrl("/reel/abc/"))
         assertFalse(UrlPolicy.isInstagramContentUrl(null))
     }
+
+    @Test fun homePageIsDetected() {
+        assertTrue(UrlPolicy.isHomePage("https://www.instagram.com/"))
+        assertTrue(UrlPolicy.isHomePage("https://www.instagram.com"))
+        assertTrue(UrlPolicy.isHomePage("https://www.instagram.com/?next=https%3A%2F%2Fwww.instagram.com%2Freels%2F"))
+        assertFalse(UrlPolicy.isHomePage("https://www.instagram.com/reels/"))
+        assertFalse(UrlPolicy.isHomePage("https://www.instagram.com/someone/saved/"))
+        assertFalse(UrlPolicy.isHomePage("https://evil.example/"))
+        assertFalse(UrlPolicy.isHomePage(null))
+    }
+
+    @Test fun videoPages() {
+        assertTrue(UrlPolicy.isVideoPage("https://www.instagram.com/reels/"))
+        assertTrue(UrlPolicy.isVideoPage("https://www.instagram.com/reels/abc/"))
+        assertTrue(UrlPolicy.isVideoPage("https://www.instagram.com/reel/abc/"))
+        assertTrue(UrlPolicy.isVideoPage("https://www.instagram.com/p/abc/"))
+        assertFalse(UrlPolicy.isVideoPage("https://www.instagram.com/explore/"))
+        assertFalse(UrlPolicy.isVideoPage("https://evil.example/reels/"))
+    }
+
+    @Test fun savedRoot() {
+        assertTrue(UrlPolicy.isSavedRoot("https://www.instagram.com/some.user/saved/"))
+        assertTrue(UrlPolicy.isSavedRoot("https://www.instagram.com/some.user/saved"))
+        assertFalse(UrlPolicy.isSavedRoot("https://www.instagram.com/some.user/saved/cars/123/"))
+        assertFalse(UrlPolicy.isSavedRoot("https://www.instagram.com/reels/"))
+    }
+
+    @Test fun reelsFeed() {
+        assertTrue(UrlPolicy.isReelsFeed("https://www.instagram.com/reels/"))
+        assertTrue(UrlPolicy.isReelsFeed("https://www.instagram.com/reels/abc/"))
+        assertFalse(UrlPolicy.isReelsFeed("https://www.instagram.com/reel/abc/"))
+        assertFalse(UrlPolicy.isReelsFeed("https://www.instagram.com/p/abc/"))
+    }
 }

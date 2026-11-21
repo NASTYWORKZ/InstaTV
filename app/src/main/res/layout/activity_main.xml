@@ -5,20 +5,38 @@
     android:layout_height="match_parent"
     android:background="@android:color/black">
 
-    <WebView
-        android:id="@+id/web"
+    <!-- Ambilight sides: tiny glow bitmaps stretched (bilinear) over the space beside the column;
+         widths are set in code. -->
+    <ImageView
+        android:id="@+id/ambientLeft"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_gravity="start"
+        android:contentDescription="@null"
+        android:scaleType="fitXY" />
+
+    <ImageView
+        android:id="@+id/ambientRight"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_gravity="end"
+        android:contentDescription="@null"
+        android:scaleType="fitXY" />
+
+    <!-- Phone-shaped column: the WebView is created in code (it needs its own display density). -->
+    <FrameLayout
+        android:id="@+id/webHost"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:focusable="false"
-        android:focusableInTouchMode="false" />
+        android:layout_gravity="center" />
 
+    <!-- Side panels live in the black space beside the column; widths are set in code. -->
     <!-- Left panel: Reels, Search, collections -->
     <LinearLayout
         android:id="@+id/menuPanel"
         android:layout_width="360dp"
         android:layout_height="match_parent"
         android:layout_gravity="start"
-        android:layout_marginBottom="@dimen/legend_height"
         android:background="@color/panel_bg"
         android:orientation="vertical"
         android:padding="16dp"
@@ -36,7 +54,6 @@
         android:layout_width="420dp"
         android:layout_height="match_parent"
         android:layout_gravity="end"
-        android:layout_marginBottom="@dimen/legend_height"
         android:background="@color/panel_bg"
         android:orientation="vertical"
         android:padding="16dp"
@@ -79,15 +96,20 @@
             android:layout_weight="1" />
     </LinearLayout>
 
+    <!-- Legend: a hint in the side space, shown for a few seconds and then faded out. -->
     <TextView
         android:id="@+id/legend"
-        android:layout_width="match_parent"
-        android:layout_height="@dimen/legend_height"
-        android:layout_gravity="bottom"
-        android:background="#99000000"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|start"
+        android:layout_margin="24dp"
+        android:alpha="0"
+        android:background="@drawable/hint_bg"
         android:gravity="center"
+        android:lineSpacingExtra="4dp"
+        android:padding="12dp"
         android:textColor="#E6FFFFFF"
-        android:textSize="16sp" />
+        android:textSize="15sp" />
 
     <ImageView
         android:id="@+id/cursor"

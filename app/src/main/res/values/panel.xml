@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="panel_bg">#E6121212</color>
-    <dimen name="legend_height">40dp</dimen>
+    <color name="panel_bg">#B3121212</color>
 
     <style name="PanelButton">
         <item name="android:layout_width">0dp</item>

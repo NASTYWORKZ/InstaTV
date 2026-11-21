@@ -17,20 +17,27 @@ class KeyRouterTest {
     private fun check(state: UiState, key: Key, expected: Action) =
         assertEquals("$state + $key", expected, KeyRouter.route(state, key))
 
-    @Test fun noneRightIsNextReel() = check(none, Key.RIGHT, Action.NEXT_REEL)
+    @Test fun noneDownIsNextReel() = check(none, Key.DOWN, Action.NEXT_REEL)
     @Test fun noneFastForwardIsNextReel() = check(none, Key.FAST_FORWARD, Action.NEXT_REEL)
-    @Test fun noneLeftIsPrevReel() = check(none, Key.LEFT, Action.PREV_REEL)
+    @Test fun noneUpIsPrevReel() = check(none, Key.UP, Action.PREV_REEL)
     @Test fun noneRewindIsPrevReel() = check(none, Key.REWIND, Action.PREV_REEL)
-    @Test fun noneDownOpensComments() = check(none, Key.DOWN, Action.OPEN_COMMENTS)
-    @Test fun noneUpOpensMenu() = check(none, Key.UP, Action.OPEN_MENU)
+    @Test fun noneRightOpensComments() = check(none, Key.RIGHT, Action.OPEN_COMMENTS)
+    @Test fun noneLeftOpensMenu() = check(none, Key.LEFT, Action.OPEN_MENU)
     @Test fun noneOkTogglesPlay() = check(none, Key.OK, Action.TOGGLE_PLAY)
     @Test fun nonePlayPauseTogglesPlay() = check(none, Key.PLAY_PAUSE, Action.TOGGLE_PLAY)
     @Test fun noneBackIsPageBack() = check(none, Key.BACK, Action.PAGE_BACK)
 
-    @Test fun panelDpadAndOkArePanelNav() {
-        for (s in panels) for (k in listOf(Key.LEFT, Key.RIGHT, Key.UP, Key.DOWN, Key.OK)) {
+    @Test fun panelUpDownOkArePanelNav() {
+        for (s in panels) for (k in listOf(Key.UP, Key.DOWN, Key.OK)) {
             check(s, k, Action.PANEL_NAV)
         }
+    }
+
+    @Test fun towardTheVideoClosesOrNavigates() {
+        check(menu, Key.RIGHT, Action.CLOSE_PANEL)
+        check(menu, Key.LEFT, Action.PANEL_NAV)
+        check(comments, Key.LEFT, Action.PANEL_NAV_OR_CLOSE)
+        check(comments, Key.RIGHT, Action.PANEL_NAV)
     }
 
     @Test fun panelBackClosesPanel() {
