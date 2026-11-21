@@ -32,7 +32,16 @@
     textSpan: 'span, div[dir="auto"]',
     appBanner: 'a, button, [role="button"]',
     // text patterns
-    saveToCollectionText: /^(save to collection|add to collection|save to…?|add to…?)$/i,
+    // desktop collection page: "Edit Options" -> "Add from saved" picker (background page only)
+    editOptions: 'svg[aria-label="Edit Options"]',
+    addFromSavedText: /^add from saved$/i,
+    savedTile: 'div[role="button"]',
+    savedTileImage: 'span[aria-label="Saved image"]',
+    tileTick: 'svg[aria-label="Tick"]',
+    doneButton: 'button',
+    doneText: /^done$/i,
+    collectionPath: /^\/[A-Za-z0-9._]{1,30}\/saved\/[^/]+\/\d+\/?$/,
+    allPostsPath: /^\/[A-Za-z0-9._]{1,30}\/saved\/all-posts\/?$/,
     appBannerText: /^(open( in)? (the )?app|use the app|get the app|open instagram)$/i,
     addCommentText: /add a comment/i,
     commentNoise: /^(reply|replies|see translation|view all.*|view replies.*|hide replies|\d+\s*[smhdwy]|[\d.,]+\s*[kKmM]?\s*(likes?|replies?)|like|liked by.*|edited|author|pinned|verified|·|•)$/i,
@@ -547,28 +556,6 @@
       if (el && el.matches && el.matches(SEL.saved)) return false;
       return click(el);
     },
-    saveToCollection: function () {
-      var el = inCurrentReel(SEL.save);
-      if (!el) return false;
-      // Already saved: clicking would remove it, so leave it to pointer mode.
-      if (el.matches && el.matches(SEL.saved)) return false;
-      click(el);
-      var started = Date.now();
-      var timer = setInterval(function () {
-        try {
-          var b = findByText(SEL.saveToCollectionText);
-          if (b) { clearInterval(timer); click(b); return; }
-          if (Date.now() - started > 1500) {
-            clearInterval(timer);
-            post('actionResult', { name: 'saveToCollection', ok: false });
-          }
-        } catch (e) {
-          clearInterval(timer);
-          post('actionResult', { name: 'saveToCollection', ok: false });
-        }
-      }, 150);
-      return true;
-    },
     openComments: function () {
       var el = inCurrentReel(SEL.comment);
       if (!el) return false;
@@ -672,6 +659,165 @@
     try { if (e.target === currentVideo()) post('ended', { at: 0 }); } catch (err) {}
   }, true);
 
+  // ---- "Save to <collection>": desktop pages in the background view; replies via post('saveTo') ----
+  // Driven step by step from BackgroundPage; every step has its own timeout and reports ok:false on failure.
+  function saveToReply(step, data) {
+    data = data || {};
+    data.step = step;
+    if (data.ok === undefined) data.ok = true;
+    post('saveTo', data);
+  }
+  function shown(el) {
+    var r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  }
+  /** Plain DOM click on the nearest clickable ancestor (enough for these desktop controls). */
+  function plainClick(el) {
+    var t = (el.closest && el.closest(SEL.clickable)) || el;
+    t.click();
+  }
+  function codeOfLink(a) {
+    var u;
+    try { u = new URL(a.getAttribute('href') || '', location.origin); } catch (e) { return ''; }
+    var m = u.origin === location.origin ? SEL.postPath.exec(u.pathname) : null;
+    return m ? m[2] : '';
+  }
+  function hasPost(code) {
+    return all(SEL.postLink).some(function (a) { return !inDialog(a) && codeOfLink(a) === code; });
+  }
+  function bgImage(tile) {
+    var els = [tile].concat(all('*', tile));
+    for (var i = 0; i < els.length; i++) {
+      var m = SEL.cssUrl.exec((els[i].style && els[i].style.backgroundImage) || '');
+      if (m && SEL.mediaUrl.test(m[1])) return m[1];
+    }
+    return '';
+  }
+  /** Calls fn(elapsed) every ms until it returns true; after limit ms calls onTimeout once. */
+  function poll(ms, limit, fn, onTimeout) {
+    var started = Date.now();
+    var timer = setInterval(function () {
+      try {
+        if (fn(Date.now() - started)) { clearInterval(timer); return; }
+        if (Date.now() - started > limit) { clearInterval(timer); onTimeout(); }
+      } catch (e) { clearInterval(timer); onTimeout(); }
+    }, ms);
+  }
+
+  /** On /<user>/saved/all-posts/: the grid thumbnail URL of [code] ('' if it is not in the loaded grid). */
+  function saveToThumb(code) {
+    if (!SEL.allPostsPath.test(location.pathname)) return false;
+    poll(400, 8000, function () {
+      var a = all(SEL.postLink).filter(function (l) { return !inDialog(l) && codeOfLink(l) === code; })[0];
+      var src = a ? coverOf(a) : '';
+      if (!src) return false;
+      saveToReply('thumb', { src: src });
+      return true;
+    }, function () { saveToReply('thumb', { src: '' }); });
+    return true;
+  }
+
+  var pickTiles = [];   // tiles of the open "Add from saved" dialog, same order as the posted list
+
+  function tilesIn(d) {
+    var cands = all(SEL.savedTile, d).filter(function (b) { return !!b.querySelector(SEL.savedTileImage) && shown(b); });
+    // Innermost only, in case role=button elements are nested.
+    return cands.filter(function (b) { return !cands.some(function (o) { return o !== b && b.contains(o); }); });
+  }
+  function pickerDialog() {
+    return all(SEL.dialog).filter(function (d) { return shown(d) && tilesIn(d).length > 0; }).pop() || null;
+  }
+
+  /**
+   * On the collection page: reports 'present' if [code] is already in it (nothing clicked); otherwise
+   * opens Edit Options -> "Add from saved" (only that button) and reports the tiles' image URLs.
+   */
+  function saveToOpen(code) {
+    if (!SEL.collectionPath.test(location.pathname)) return false;
+    var seenOptions = -1;
+    poll(300, 12000, function (t) {
+      if (hasPost(code)) { saveToReply('present'); return true; }
+      var opt = all(SEL.editOptions).filter(function (e) { return !inDialog(e) && shown(e); })[0];
+      if (!opt) return false;
+      if (seenOptions < 0) seenOptions = t;
+      if (t - seenOptions < 2000) return false;   // let the grid render before deciding the reel is absent
+      plainClick(opt);
+      openAddFromSaved();
+      return true;
+    }, function () { saveToReply('tiles', { ok: false, why: 'options' }); });
+    return true;
+  }
+  function openAddFromSaved() {
+    poll(250, 4000, function () {
+      var b = null;
+      all(SEL.dialog).some(function (d) {
+        if (!shown(d)) return false;
+        b = all(SEL.clickable, d).filter(function (c) { return SEL.addFromSavedText.test(text(c)); })[0] || null;
+        return !!b;
+      });
+      if (!b) return false;
+      plainClick(b);
+      waitTiles();
+      return true;
+    }, function () { saveToReply('tiles', { ok: false, why: 'menu' }); });
+  }
+  function postTiles(d) {
+    pickTiles = tilesIn(d).slice(0, 60);
+    saveToReply('tiles', { srcs: pickTiles.map(bgImage) });
+  }
+  function waitTiles() {
+    var last = -1, still = 0;
+    poll(400, 9000, function () {
+      var d = pickerDialog();
+      var n = d ? tilesIn(d).length : 0;
+      still = n > 0 && n === last ? still + 1 : 0;
+      last = n;
+      if (still < 3) return false;
+      postTiles(d);
+      return true;
+    }, function () {
+      var d = pickerDialog();
+      if (d) postTiles(d); else saveToReply('tiles', { ok: false, why: 'picker' });
+    });
+  }
+
+  /** Ticks tile [i] of the last 'tiles' reply (exactly one new tick), then presses Done. */
+  function saveToPick(i) {
+    var tile = pickTiles[i];
+    if (!tile || !tile.isConnected || tile.querySelector(SEL.tileTick)) return false;
+    // The outermost dialog around the tile: it holds the "Done" button too.
+    var d = all(SEL.dialog).filter(function (x) { return shown(x) && x.contains(tile); })[0];
+    if (!d) return false;
+    var before = all(SEL.tileTick, d).length;
+    plainClick(tile);
+    poll(200, 3000, function () {
+      if (!tile.querySelector(SEL.tileTick)) return false;
+      if (all(SEL.tileTick, d).length !== before + 1) { saveToReply('added', { ok: false, why: 'ticks' }); return true; }
+      var done = all(SEL.doneButton, d).filter(function (b) { return SEL.doneText.test(text(b)); })[0];
+      if (!done) { saveToReply('added', { ok: false, why: 'done' }); return true; }
+      done.click();
+      // Wait for the picker to close (the request is on its way), then the app reloads to verify.
+      poll(250, 6000, function () {
+        if (d.isConnected && shown(d)) return false;
+        setTimeout(function () { saveToReply('added'); }, 1000);
+        return true;
+      }, function () { saveToReply('added'); });
+      return true;
+    }, function () { saveToReply('added', { ok: false, why: 'tick' }); });
+    return true;
+  }
+
+  /** After a reload of the collection page: is [code] in it now? */
+  function saveToVerify(code) {
+    if (!SEL.collectionPath.test(location.pathname)) return false;
+    poll(400, 10000, function () {
+      if (!hasPost(code)) return false;
+      saveToReply('verify');
+      return true;
+    }, function () { saveToReply('verify', { ok: false }); });
+    return true;
+  }
+
   function guard(fn) {
     return function () {
       try { return fn.apply(null, arguments); } catch (e) { return false; }
@@ -689,6 +835,10 @@
     collections: guard(collections),
     playlist: guard(playlist),
     username: guard(function () { return myUsername() || ''; }),
+    saveToThumb: guard(saveToThumb),
+    saveToOpen: guard(saveToOpen),
+    saveToPick: guard(saveToPick),
+    saveToVerify: guard(saveToVerify),
     /** 'liked' | 'unliked' | '' for the current reel. */
     likeState: guard(function () {
       var el = inCurrentReel(SEL.like);
@@ -698,8 +848,9 @@
      * Background page only, on a single reel / post page: reports {code, ok, saved} through
      * post('saveState'). With toggle, first taps the page's own Save control, but only if the
      * page is verifiably the reel [code] (canonical URL), so a save can never land elsewhere.
+     * With ensure (and no toggle), taps Save only if the reel is not saved yet. [was] = saved before.
      */
-    saveState: guard(function (code, toggle) {
+    saveState: guard(function (code, toggle, ensure) {
       var started = Date.now();
       function find() {
         return all(SEL.save).filter(function (s) {
@@ -712,8 +863,9 @@
         var m = c && SEL.postPath.exec(new URL(c.href, location.origin).pathname);
         return m ? m[2] : '';
       }
+      var was = null;
       function report(ok, el) {
-        post('saveState', { code: code, ok: ok, saved: !!(el && el.matches(SEL.saved)) });
+        post('saveState', { code: code, ok: ok, saved: !!(el && el.matches(SEL.saved)), was: was === true });
       }
       var timer = setInterval(function () {
         try {
@@ -723,8 +875,8 @@
             return;
           }
           clearInterval(timer);
-          if (!toggle) { report(true, el); return; }
-          var was = el.matches(SEL.saved);
+          was = el.matches(SEL.saved);
+          if (!toggle && !(ensure && !was)) { report(true, el); return; }
           click(el);
           var t2 = setInterval(function () {
             var now = find();

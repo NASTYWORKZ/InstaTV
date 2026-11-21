@@ -24,6 +24,10 @@ class PageBridge(private val webView: WebView, private val listener: Listener) {
         val likeable: Boolean = true,   // false for the caption (no per-comment Like control)
     )
     data class Collection(val name: String, val url: String, val cover: String? = null)
+    /** [was]: the reel was already saved before this call (only meaningful with ok). */
+    data class SaveState(val code: String, val ok: Boolean, val saved: Boolean, val was: Boolean = false)
+    /** One step of the save-to job; [src] / [srcs]: validated image URLs (grid thumbnail / picker tiles, "" if not). */
+    data class SaveToReply(val step: String, val ok: Boolean, val src: String = "", val srcs: List<String> = emptyList())
 
     interface Listener {
         fun onComments(items: List<Comment>)
@@ -31,7 +35,8 @@ class PageBridge(private val webView: WebView, private val listener: Listener) {
         fun onPlaylist(urls: List<String>)   // post URLs of the opened collection
         fun onActionFailed(name: String)
         fun onVideoEnded() {}               // the current video reached its end (it loops on the page)
-        fun onSaveState(code: String, ok: Boolean, saved: Boolean) {}   // background single-reel page
+        fun onSaveState(state: SaveState) {}                            // background single-reel page
+        fun onSaveTo(reply: SaveToReply) {}                             // background collection pages
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -112,8 +117,8 @@ class PageBridge(private val webView: WebView, private val listener: Listener) {
                     "collections" -> parseCollections(json).let { { listener.onCollections(it) } }
                     "playlist" -> parsePlaylist(json).let { { listener.onPlaylist(it) } }
                     "ended" -> { { listener.onVideoEnded() } }
-                    "saveState" -> parseSaveState(json)?.let { (c, ok, saved) -> { listener.onSaveState(c, ok, saved) } } ?: return
-                    "actionResult" -> parseFailedAction(json)?.let { { listener.onActionFailed(it) } } ?: return
+                    "saveState" -> parseSaveState(json)?.let { { listener.onSaveState(it) } } ?: return
+                    "saveTo" -> parseSaveTo(json)?.let { { listener.onSaveTo(it) } } ?: return
                     else -> return
                 }
             } catch (e: Exception) {
@@ -128,7 +133,7 @@ class PageBridge(private val webView: WebView, private val listener: Listener) {
 
     companion object {
         val ACTIONS = setOf(
-            "next", "prev", "togglePlay", "like", "save", "saveToCollection",
+            "next", "prev", "togglePlay", "like", "save",
             "openComments", "closeOverlay", "goReels", "goSearch", "mute",
         )
         const val MAX_COMMENTS = 50
@@ -143,7 +148,6 @@ class PageBridge(private val webView: WebView, private val listener: Listener) {
             "togglePlay" -> "the video"
             "like" -> "Like"
             "save" -> "Save"
-            "saveToCollection" -> "Save to collection"
             "openComments", "comments" -> "comments"
             "closeOverlay" -> "Close"
             "goReels" -> "Reels"
@@ -202,21 +206,31 @@ class PageBridge(private val webView: WebView, private val listener: Listener) {
             return out.toList()
         }
 
-        /** {"code": "<reel id>", "ok": bool, "saved": bool}; null if the code is not a plain reel id. */
-        fun parseSaveState(json: String): Triple<String, Boolean, Boolean>? {
+        /** {"code": "<reel id>", "ok": bool, "saved": bool, "was": bool}; null if the code is not a plain reel id. */
+        fun parseSaveState(json: String): SaveState? {
             val o = JSONObject(json)
             val code = o.optString("code", "")
             if (!REEL_CODE.matches(code)) return null
-            return Triple(code, o.optBoolean("ok", false), o.optBoolean("saved", false))
+            return SaveState(code, o.optBoolean("ok", false), o.optBoolean("saved", false), o.optBoolean("was", false))
+        }
+
+        val SAVE_TO_STEPS = setOf("thumb", "present", "tiles", "added", "verify")
+        const val MAX_TILES = 60
+
+        /** {"step": ..., "ok": bool, "src": url, "srcs": [url|""]}; non-media URLs become "" (keeps tile order). */
+        fun parseSaveTo(json: String): SaveToReply? {
+            val o = JSONObject(json)
+            val step = o.optString("step", "")
+            if (step !in SAVE_TO_STEPS) return null
+            val src = o.optString("src", "").takeIf { UrlPolicy.isMediaUrl(it) } ?: ""
+            val arr = o.optJSONArray("srcs")
+            val srcs = ArrayList<String>()
+            if (arr != null) for (i in 0 until minOf(arr.length(), MAX_TILES)) {
+                srcs.add((arr.opt(i) as? String)?.takeIf { UrlPolicy.isMediaUrl(it) } ?: "")
+            }
+            return SaveToReply(step, o.optBoolean("ok", false), src, srcs)
         }
 
         val REEL_CODE = Regex("^[A-Za-z0-9_-]{5,64}$")
-
-        /** {"name": "...", "ok": false} for actions that finish asynchronously (saveToCollection). */
-        fun parseFailedAction(json: String): String? {
-            val o = JSONObject(json)
-            val name = o.optString("name", "")
-            return if (name in ACTIONS && !o.optBoolean("ok", true)) name else null
-        }
     }
 }

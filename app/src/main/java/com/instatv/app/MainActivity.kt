@@ -42,6 +42,9 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
 
     private val menuAdapter = PanelAdapter(::onMenuRow)
     private val commentsAdapter = PanelAdapter(::onCommentRow)
+    private val pickAdapter = PanelAdapter(::onPickRow)   // "Save to...": named collections under the buttons
+    private lateinit var commentsList: RecyclerView
+    private var picking = false
 
     private var state = UiState()
     private var playlist: Playlist? = null
@@ -80,7 +83,7 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
 
         menuList.layoutManager = LinearLayoutManager(this)
         menuList.adapter = menuAdapter
-        findViewById<RecyclerView>(R.id.commentsList).apply {
+        commentsList = findViewById<RecyclerView>(R.id.commentsList).apply {
             layoutManager = LinearLayoutManager(this@MainActivity)
             adapter = commentsAdapter
         }
@@ -90,7 +93,7 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
         }
         btnSave = findViewById(R.id.btnSave)
         btnSave.setOnClickListener { toggleSave() }
-        findViewById<View>(R.id.btnSaveTo).setOnClickListener { bridge.act("saveToCollection") }
+        findViewById<View>(R.id.btnSaveTo).setOnClickListener { showPicker() }
 
         setupWebView()
         bridge = PageBridge(web, this)
@@ -236,6 +239,11 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
         ) return handleOk(event)
 
         val key = KEYS[code] ?: return super.dispatchKeyEvent(event)
+        if (picking && state.panel == Panel.COMMENTS && !state.pointer && (key == Key.BACK || key == Key.LEFT)) {
+            // Back / Left leave the collection list for the comments again (the panel stays open).
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) hidePicker()
+            return true
+        }
         val action = KeyRouter.route(state, key)
         if (action == Action.PANEL_NAV) return super.dispatchKeyEvent(event)
         if (action == Action.PANEL_NAV_OR_CLOSE) {
@@ -391,6 +399,7 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
     }
 
     private fun openComments() {
+        hidePicker(focus = false)
         slideIn(commentsPanel, fromRight = true)
         setState(state.copy(panel = Panel.COMMENTS))
         commentsAdapter.submit(emptyList())
@@ -446,6 +455,7 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
     }
 
     private fun closePanel() {
+        hidePicker(focus = false)
         when (state.panel) {
             Panel.NONE -> return
             Panel.MENU -> slideOut(menuPanel, toRight = false)
@@ -486,7 +496,12 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
      * Called automatically once Reels is up, and again from the menu when empty, failed or stale.
      */
     private fun fetchCollections(attempt: Int = 0) {
-        if (collectionsState == Load.LOADING || background.busy) return
+        if (collectionsState == Load.LOADING) return
+        if (background.busy) {
+            // e.g. the Save button's state read: try again shortly instead of aborting it.
+            if (attempt < 10) web.postDelayed({ fetchCollections(attempt + 1) }, 2000)
+            return
+        }
         val js = "(function(){try{return window.InstaTV?InstaTV.username():''}catch(e){return ''}})()"
         web.evaluateJavascript(js) { r ->
             val user = r?.trim('"') ?: ""
@@ -575,6 +590,61 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
         }
     }
 
+    // ---- "Save to...": the list under the panel buttons switches to the named collections ----
+
+    private fun showPicker() {
+        if (state.panel != Panel.COMMENTS) return
+        if (!picking) {
+            picking = true
+            commentsList.adapter = pickAdapter
+            commentsEmpty.visibility = View.GONE
+        }
+        val stale = SystemClock.uptimeMillis() - collectionsAt > STALE_MS
+        if (collectionsState == Load.FAILED || collectionsState == Load.IDLE ||
+            (collectionsState == Load.LOADED && (collections.isNullOrEmpty() || stale))
+        ) fetchCollections()
+        renderPicker()
+        commentsList.scrollToPosition(0)
+        commentsList.post { commentsList.getChildAt(0)?.takeIf { it.isFocusable }?.requestFocus() }
+    }
+
+    private fun renderPicker() {
+        val named = collections.orEmpty().filter { SaveToPlan.isNamedCollection(it.url) }
+        val rows = when {
+            named.isNotEmpty() -> named.map { PanelAdapter.Row(it.name, key = it.url, thumb = it.cover, card = true) }
+            collectionsState == Load.LOADING || collectionsState == Load.IDLE || collections == null ->
+                listOf(PanelAdapter.Row(getString(R.string.menu_loading_collections), header = true))
+            collectionsState == Load.FAILED -> listOf(PanelAdapter.Row(getString(R.string.menu_collections_failed), header = true))
+            else -> listOf(PanelAdapter.Row(getString(R.string.no_collections), header = true))
+        }
+        pickAdapter.submit(rows)
+    }
+
+    /** Back to the comments list under the buttons; [focus] puts focus on "Save to...". */
+    private fun hidePicker(focus: Boolean = true) {
+        if (!picking) return
+        picking = false
+        commentsList.adapter = commentsAdapter
+        commentsEmpty.visibility = if (commentsAdapter.itemCount == 0) View.VISIBLE else View.GONE
+        if (focus) findViewById<View>(R.id.btnSaveTo).requestFocus()
+    }
+
+    private fun onPickRow(row: PanelAdapter.Row) {
+        val url = row.key ?: return
+        val code = saveCode   // the reel the panel was opened for
+        hidePicker()
+        if (code.isEmpty() || !SaveToPlan.isNamedCollection(url)) {
+            showToast(getString(R.string.toast_save_to_failed, row.title))
+            return
+        }
+        if (background.savingTo) {
+            showToast(getString(R.string.toast_save_to_busy))
+            return
+        }
+        showToast(getString(R.string.toast_saving_to, row.title))
+        background.saveToCollection(code, url, row.title)
+    }
+
     /** OK on a comment likes / unlikes it through Instagram's own control. */
     private fun onCommentRow(row: PanelAdapter.Row) {
         val i = row.key?.removePrefix(COMMENT_KEY)?.toIntOrNull() ?: return
@@ -625,6 +695,7 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
      * is open and the user is not pointing; otherwise the reel just loops. Playlists stop at the end.
      */
     override fun onVideoEnded() {
+        if (background.savingTo) return   // the reel being saved stays on screen until the job is done
         if (state.panel != Panel.NONE || state.pointer || !UrlPolicy.isVideoPage(web.url)) return
         val now = SystemClock.uptimeMillis()
         if (now - lastAdvance < MIN_ADVANCE_GAP_MS) return
@@ -641,6 +712,7 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
         collectionsAt = SystemClock.uptimeMillis()
         saveCollections(items)
         if (state.panel == Panel.MENU) renderMenu()
+        if (picking) renderPicker()
     }
 
     override fun onBackgroundPlaylist(urls: List<String>) {
@@ -660,11 +732,17 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
         }
     }
 
+    override fun onBackgroundSaveTo(code: String, name: String, ok: Boolean, saved: Boolean) {
+        if (code == saveCode && saved) btnSave.setText(R.string.btn_saved)
+        showToast(getString(if (ok) R.string.toast_saved_to else R.string.toast_save_to_failed, name))
+    }
+
     override fun onBackgroundFailed(job: String) {
         when (job) {
             "collections" -> {
                 collectionsState = Load.FAILED
                 if (state.panel == Panel.MENU) renderMenu()
+                if (picking) renderPicker()
             }
             "playlist" -> if (playlistLoading) {
                 playlistLoading = false

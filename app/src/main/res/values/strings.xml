@@ -16,6 +16,11 @@
     <string name="toast_saved">Saved</string>
     <string name="toast_unsaved">Removed from saved</string>
     <string name="btn_save_to">Save to…</string>
+    <string name="no_collections">No collections</string>
+    <string name="toast_saving_to">Saving to %1$s…</string>
+    <string name="toast_saved_to">Saved to %1$s</string>
+    <string name="toast_save_to_failed">Couldn\'t save to %1$s</string>
+    <string name="toast_save_to_busy">Still saving, try again in a moment</string>
     <string name="no_comments">No comments loaded</string>
 
     <string name="menu_reels">Reels</string>
