@@ -1,1 +1,50 @@
-/* InstaTV placeholder styles (replaced in Task 4). */
+/* InstaTV styling. html[data-instatv-page] is set by inject.js: reel | post | comments | login | other.
+   Selectors use roles, aria-labels, hrefs and structure only, never Instagram's generated class names.
+   Nothing here touches the login page or dialogs we did not open (cookie consent, prompts stay usable). */
+
+html, body {
+  background: #000 !important;
+}
+
+/* Bottom / top navigation (everywhere except login). Links stay in the DOM for inject.js. */
+html:not([data-instatv-page="login"]) nav,
+html:not([data-instatv-page="login"]) [role="navigation"] {
+  display: none !important;
+}
+
+/* App-install and "open in app" banners. */
+a[href*="play.google.com"],
+a[href*="apps.apple.com"],
+a[href*="itunes.apple.com"],
+a[href^="intent:"],
+div:has(> a[href*="play.google.com"]),
+div:has(> a[href*="apps.apple.com"]),
+[data-instatv-hide] {
+  display: none !important;
+}
+
+/* Reel video centred at full height. */
+html[data-instatv-page="reel"] video,
+html[data-instatv-page="post"] video {
+  height: 100vh !important;
+  max-height: 100vh !important;
+  width: 100% !important;
+  object-fit: contain !important;
+  background: #000 !important;
+}
+
+/* The site's own action column / overlay on reels: the native panel replaces it.
+   Kept in layout (opacity, not display) so inject.js can still find and click the controls. */
+html[data-instatv-page="reel"] div:has(svg[aria-label="Like"], svg[aria-label="Unlike"]):has(svg[aria-label="Comment"]):not(:has(video)):not([role="dialog"]):not(:has([role="dialog"])) {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+/* Instagram's comment sheet while the native comments panel is open: invisible, still scrapeable. */
+[data-instatv-sheet] {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+html[data-instatv-comments="1"][data-instatv-page="comments"] body {
+  opacity: 0 !important;
+}
