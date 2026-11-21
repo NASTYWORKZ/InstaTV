@@ -30,4 +30,14 @@
     <string name="menu_collections_failed">Couldn\'t load collections</string>
     <string name="menu_retry">Retry</string>
     <string name="toast_opening">Opening %1$s…</string>
+
+    <string name="menu_player_native">Player: Native</string>
+    <string name="menu_player_web">Player: Web</string>
+    <string name="toast_refused">Instagram refused, switching to web mode</string>
+    <string name="toast_reels_failed">Couldn\'t load reels, trying again shortly</string>
+    <string name="toast_no_reels">Nothing to play here</string>
+    <string name="toast_action_failed">Instagram didn\'t confirm %1$s</string>
+    <string name="toast_login_first">Log in first, then switch to Native</string>
+    <string name="loading_comments">Loading comments…</string>
+    <string name="comments_failed">Couldn\'t load comments</string>
 </resources>

@@ -12,6 +12,7 @@ import android.util.LruCache
 import android.view.View
 import android.widget.ImageView
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.ByteBuffer
@@ -41,10 +42,11 @@ object ImageLoader {
         if (hideUntilLoaded) view.visibility = View.GONE
         if (url == null || !UrlPolicy.isMediaUrl(url)) return
         val res = view.resources
+        val tmpDir = File(view.context.cacheDir, "img")
         io.execute {
             val d = try {
                 val bytes = cache.get(url) ?: fetch(url)?.also { cache.put(url, it) }
-                bytes?.let { decode(it, res) }
+                bytes?.let { decode(it, res, url, tmpDir) }
             } catch (e: Exception) {
                 null
             }
@@ -80,9 +82,23 @@ object ImageLoader {
         }
     }
 
-    private fun decode(bytes: ByteArray, res: android.content.res.Resources): Drawable? {
+    private fun decode(bytes: ByteArray, res: android.content.res.Resources, url: String, tmpDir: File): Drawable? {
         if (Build.VERSION.SDK_INT >= 28) {
-            val src = ImageDecoder.createSource(ByteBuffer.wrap(bytes))
+            // Android 9 crashes the process when an animated image decodes from a ByteBuffer on its
+            // animation thread (no JNI env there): give it a file instead.
+            val src = if (Build.VERSION.SDK_INT == 28) {
+                tmpDir.mkdirs()
+                val f = File(tmpDir, Integer.toHexString(url.hashCode()) + "_" + bytes.size)
+                if (!f.exists()) {
+                    f.writeBytes(bytes)
+                    tmpDir.listFiles()?.takeIf { it.size > 60 }?.let { all ->
+                        all.sortedBy { it.lastModified() }.take(all.size - 40).forEach { it.delete() }
+                    }
+                }
+                ImageDecoder.createSource(f)
+            } else {
+                ImageDecoder.createSource(ByteBuffer.wrap(bytes))
+            }
             return ImageDecoder.decodeDrawable(src) { decoder, info, _ ->
                 val w = info.size.width
                 val h = info.size.height

@@ -23,9 +23,15 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
 
-/** Wiring only: keys -> KeyRouter -> Action -> bridge / panels / pointer. */
-class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Listener {
+/**
+ * Wiring only: keys -> KeyRouter -> Action -> bridge / panels / pointer (web mode) or [NativeMode]
+ * (native mode: reels as data in the app's own player).
+ */
+@OptIn(UnstableApi::class)
+class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Listener, IgApi.Listener, NativeMode.Ui {
 
     private lateinit var web: WebView
     private lateinit var bridge: PageBridge
@@ -65,6 +71,18 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
     private var lowEnd = false                // low-RAM device (Fire TV Stick): lighter background work
     private var hintHide: Runnable? = null
     private var lastAdvance = 0L
+    private var lastKeyTime = 0L
+
+    private enum class Mode { WEB, NATIVE }
+    private var mode = Mode.WEB
+    private var api: IgApi? = null
+    private var native: NativeMode? = null
+    private lateinit var playerHost: FrameLayout
+    private lateinit var spinner: View
+    private var autoNative = false            // web mode only until the user has logged in
+    private var searchFromNative = false      // Search (web) was opened from native mode
+    private var nativeComments: List<Comment> = emptyList()
+    private val spinnerShow = Runnable { spinner.visibility = View.VISIBLE }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -89,11 +107,14 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
             adapter = commentsAdapter
         }
         btnLike.setOnClickListener {
+            if (mode == Mode.NATIVE) return@setOnClickListener nativeLike()
             bridge.act("like")
             web.postDelayed({ refreshLikeButton() }, 900)
         }
         btnSave = findViewById(R.id.btnSave)
-        btnSave.setOnClickListener { toggleSave() }
+        btnSave.setOnClickListener { if (mode == Mode.NATIVE) nativeSave() else toggleSave() }
+        playerHost = findViewById(R.id.playerHost)
+        spinner = findViewById(R.id.spinner)
         findViewById<View>(R.id.btnSaveTo).setOnClickListener { showPicker() }
 
         setupWebView()
@@ -103,13 +124,102 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
         lowEnd = DeviceTier.isLowEnd(this)
         ambient = AmbientController(
             this, findViewById(R.id.ambientLeft), findViewById(R.id.ambientRight), { column },
-            { UrlPolicy.isVideoPage(web.url) }, light = lowEnd,
+            { if (mode == Mode.NATIVE) native?.hasVideo == true else UrlPolicy.isVideoPage(web.url) }, light = lowEnd,
+            surface = { if (mode == Mode.NATIVE) native?.surface else null },
         )
         collections = loadCachedCollections()
         setState(UiState())
         showHint()
-        web.loadUrl(START_URL)
+        // Native mode once a session exists (cookie name only, never its value); else Instagram's own login page.
+        if (wantNative() && IgApi.hasSession()) {
+            enterNative()
+        } else {
+            autoNative = wantNative()
+            enterWeb()
+        }
     }
+
+    // ---- modes ----
+
+    private fun wantNative(): Boolean = getPreferences(MODE_PRIVATE).getString(PREF_PLAYER, PLAYER_NATIVE) == PLAYER_NATIVE
+
+    private fun setWantNative(on: Boolean) =
+        getPreferences(MODE_PRIVATE).edit().putString(PREF_PLAYER, if (on) PLAYER_NATIVE else PLAYER_WEB).apply()
+
+    private fun enterNative() {
+        if (state.pointer) setPointer(false)
+        closePanel()
+        stopPlaylist()
+        mode = Mode.NATIVE
+        autoNative = false
+        searchFromNative = false
+        // The page column must not keep Instagram's heavy page running behind the player.
+        web.stopLoading()
+        web.loadUrl("about:blank")
+        web.visibility = View.GONE
+        web.onPause()
+        playerHost.visibility = View.VISIBLE
+        val a = api?.takeUnless { it.refused } ?: IgApi(this, findViewById(R.id.webHost), { applySettings(it) }, this).also {
+            api?.destroy()
+            api = it
+            native?.destroy()
+            native = null
+        }
+        val n = native ?: NativeMode(this, a, playerHost, column!!, lowEnd, USER_AGENT, this).also { native = it }
+        n.start()
+        renderMenu()
+    }
+
+    /** Web mode (Instagram's page in the column); [url] defaults to the Reels feed. */
+    private fun enterWeb(url: String = START_URL) {
+        native?.stop()
+        playerHost.visibility = View.GONE
+        onSpinner(false)
+        mode = Mode.WEB
+        web.visibility = View.VISIBLE
+        web.onResume()
+        web.loadUrl(url)
+    }
+
+    /** Menu row "Player: ...": switch and remember. */
+    private fun togglePlayer() {
+        closePanel()
+        if (mode == Mode.NATIVE) {
+            setWantNative(false)
+            enterWeb()
+        } else if (!IgApi.hasSession()) {
+            showToast(getString(R.string.toast_login_first))
+        } else {
+            setWantNative(true)
+            enterNative()
+        }
+    }
+
+    // ---- IgApi.Listener / NativeMode.Ui ----
+
+    override fun onApiRefused() {
+        showToast(getString(R.string.toast_refused))
+        setWantNative(false)   // stays in web mode until switched back from the menu
+        if (mode == Mode.NATIVE || searchFromNative) {
+            searchFromNative = false
+            enterWeb()
+        }
+    }
+
+    override fun onSpinner(show: Boolean) {
+        spinner.removeCallbacks(spinnerShow)
+        if (show && mode == Mode.NATIVE) spinner.postDelayed(spinnerShow, 200) else spinner.visibility = View.GONE
+    }
+
+    override fun onReelShown(reel: Reel) {
+        ambient.holdOff(if (lowEnd) 900 else 300)
+    }
+
+    override fun onToast(text: String) = showToast(text)
+
+    override fun loopWanted(): Boolean = state.panel != Panel.NONE || state.pointer
+
+    override fun string(id: Int, vararg args: Any): String = getString(id, *args)
 
     /** Settings shared by the main and the background WebView. */
     private fun applySettings(w: WebView) {
@@ -146,6 +256,11 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
             }
 
             override fun onPageFinished(view: WebView, url: String?) {
+                if (mode == Mode.NATIVE) return
+                if (autoNative && !searchFromNative && isInstagramPage(url) && IgApi.hasSession()) {
+                    enterNative()   // the user just logged in
+                    return
+                }
                 if (redirectHomeToReels(url)) return
                 if (isInstagramPage(url)) bridge.inject()
                 // On a low-RAM device a second Instagram page (the desktop saved page) next to the
@@ -156,6 +271,7 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
             }
 
             override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+                if (mode == Mode.NATIVE) return
                 if (redirectHomeToReels(url)) return
                 if (isInstagramPage(url)) bridge.inject()
             }
@@ -244,6 +360,7 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
         ) return handleOk(event)
 
         val key = KEYS[code] ?: return super.dispatchKeyEvent(event)
+        if (event.action == KeyEvent.ACTION_DOWN) lastKeyTime = event.eventTime   // for the reel-change timing log
         if (picking && state.panel == Panel.COMMENTS && !state.pointer && (key == Key.BACK || key == Key.LEFT)) {
             // Back / Left leave the collection list for the comments again (the panel stays open).
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) hidePicker()
@@ -299,6 +416,28 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
     }
 
     private fun perform(action: Action, key: Key) {
+        val n = native
+        if (mode == Mode.NATIVE && n != null) {
+            when (action) {
+                Action.NEXT_REEL -> {
+                    lastAdvance = SystemClock.uptimeMillis()
+                    n.next(keyTime = lastKeyTime)
+                    return
+                }
+                Action.PREV_REEL -> {
+                    lastAdvance = SystemClock.uptimeMillis()
+                    n.prev(keyTime = lastKeyTime)
+                    return
+                }
+                Action.TOGGLE_PLAY -> return n.togglePlay()
+                Action.PAGE_BACK -> {
+                    if (!n.backToFeed()) finish()
+                    return
+                }
+                Action.TOGGLE_POINTER, Action.POINTER_MOVE, Action.POINTER_CLICK -> return   // nothing to point at
+                else -> Unit
+            }
+        }
         when (action) {
             Action.NEXT_REEL -> {
                 lastAdvance = SystemClock.uptimeMillis()
@@ -342,6 +481,11 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
     private fun leaveSearch() {
         setPointer(false)
         stopPlaylist()
+        if (searchFromNative) {
+            searchFromNative = false
+            enterNative()
+            return
+        }
         web.loadUrl(START_URL)
     }
 
@@ -411,6 +555,8 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
         commentsAdapter.submit(emptyList())
         commentsEmpty.visibility = View.VISIBLE
         btnLike.requestFocus()
+        if (mode == Mode.NATIVE) return openNativeComments()
+        (commentsEmpty as TextView).setText(R.string.no_comments)
         refreshLikeButton()
         refreshSaveButton()
         bridge.act("openComments")
@@ -451,6 +597,13 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
     private fun openMenu() {
         slideIn(menuPanel, fromRight = false)
         setState(state.copy(panel = Panel.MENU))
+        if (mode == Mode.NATIVE) {
+            native?.loadCollections(force = false) { if (state.panel == Panel.MENU) renderMenu() }
+            renderMenu()
+            menuList.scrollToPosition(0)
+            menuList.post { menuList.getChildAt(0)?.requestFocus() }
+            return
+        }
         val stale = SystemClock.uptimeMillis() - collectionsAt > STALE_MS
         if (collectionsState == Load.FAILED || collectionsState == Load.IDLE ||
             (collectionsState == Load.LOADED && (collections.isNullOrEmpty() || stale))
@@ -467,7 +620,7 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
             Panel.MENU -> slideOut(menuPanel, toRight = false)
             Panel.COMMENTS -> {
                 slideOut(commentsPanel, toRight = true)
-                bridge.act("closeOverlay")
+                if (mode == Mode.WEB) bridge.act("closeOverlay")
             }
         }
         setState(state.copy(panel = Panel.NONE))
@@ -527,8 +680,27 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
         val rows = mutableListOf(
             PanelAdapter.Row(getString(R.string.menu_reels), key = ROW_REELS),
             PanelAdapter.Row(getString(R.string.menu_search), key = ROW_SEARCH),
+            PanelAdapter.Row(
+                getString(if (mode == Mode.NATIVE) R.string.menu_player_native else R.string.menu_player_web), key = ROW_PLAYER,
+            ),
             PanelAdapter.Row(getString(R.string.menu_collections), header = true),
         )
+        val n = native
+        if (mode == Mode.NATIVE && n != null) {
+            val ic = n.collections
+            ic?.forEach { rows.add(PanelAdapter.Row(it.name, key = IG_COLLECTION_KEY + it.id, thumb = it.cover, card = true)) }
+            when {
+                ic == null && n.collectionsLoadingNow ->
+                    rows.add(PanelAdapter.Row(getString(R.string.menu_loading_collections), header = true))
+                ic == null -> {
+                    rows.add(PanelAdapter.Row(getString(R.string.menu_collections_failed), header = true))
+                    rows.add(PanelAdapter.Row(getString(R.string.menu_retry), key = ROW_RETRY))
+                }
+                ic.isEmpty() -> rows.add(PanelAdapter.Row(getString(R.string.no_collections), header = true))
+            }
+            menuAdapter.submit(rows)
+            return
+        }
         val c = collections
         if (!c.isNullOrEmpty()) {
             c.forEach { rows.add(PanelAdapter.Row(it.name, key = it.url, thumb = it.cover, card = true)) }
@@ -567,7 +739,36 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
     }
 
     private fun onMenuRow(row: PanelAdapter.Row) {
+        val n = native
+        if (mode == Mode.NATIVE && n != null) {
+            val key = row.key ?: return
+            when {
+                key == ROW_REELS -> {
+                    closePanel()
+                    n.backToFeed()
+                }
+                key == ROW_SEARCH -> {
+                    closePanel()
+                    searchFromNative = true
+                    enterWeb(SEARCH_URL)
+                    setPointer(true)
+                }
+                key == ROW_PLAYER -> togglePlayer()
+                key == ROW_RETRY -> {
+                    n.loadCollections(force = true) { if (state.panel == Panel.MENU) renderMenu() }
+                    renderMenu()
+                }
+                key.startsWith(IG_COLLECTION_KEY) -> {
+                    val c = n.collections?.firstOrNull { IG_COLLECTION_KEY + it.id == key } ?: return
+                    closePanel()
+                    showToast(getString(R.string.toast_opening, c.name))
+                    n.playCollection(c)
+                }
+            }
+            return
+        }
         when (val key = row.key) {
+            ROW_PLAYER -> togglePlayer()
             ROW_REELS -> {
                 stopPlaylist()
                 closePanel()
@@ -605,16 +806,33 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
             commentsList.adapter = pickAdapter
             commentsEmpty.visibility = View.GONE
         }
-        val stale = SystemClock.uptimeMillis() - collectionsAt > STALE_MS
-        if (collectionsState == Load.FAILED || collectionsState == Load.IDLE ||
-            (collectionsState == Load.LOADED && (collections.isNullOrEmpty() || stale))
-        ) fetchCollections()
+        if (mode == Mode.NATIVE) {
+            native?.loadCollections(force = false) { if (picking) renderPicker() }
+        } else {
+            val stale = SystemClock.uptimeMillis() - collectionsAt > STALE_MS
+            if (collectionsState == Load.FAILED || collectionsState == Load.IDLE ||
+                (collectionsState == Load.LOADED && (collections.isNullOrEmpty() || stale))
+            ) fetchCollections()
+        }
         renderPicker()
         commentsList.scrollToPosition(0)
         commentsList.post { commentsList.getChildAt(0)?.takeIf { it.isFocusable }?.requestFocus() }
     }
 
     private fun renderPicker() {
+        val n = native
+        if (mode == Mode.NATIVE && n != null) {
+            val named = n.collections?.filter { !it.all }
+            pickAdapter.submit(
+                when {
+                    !named.isNullOrEmpty() -> named.map { PanelAdapter.Row(it.name, key = IG_COLLECTION_KEY + it.id, thumb = it.cover, card = true) }
+                    named == null && n.collectionsLoadingNow -> listOf(PanelAdapter.Row(getString(R.string.menu_loading_collections), header = true))
+                    named == null -> listOf(PanelAdapter.Row(getString(R.string.menu_collections_failed), header = true))
+                    else -> listOf(PanelAdapter.Row(getString(R.string.no_collections), header = true))
+                },
+            )
+            return
+        }
         val named = collections.orEmpty().filter { SaveToPlan.isNamedCollection(it.url) }
         val rows = when {
             named.isNotEmpty() -> named.map { PanelAdapter.Row(it.name, key = it.url, thumb = it.cover, card = true) }
@@ -636,6 +854,16 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
     }
 
     private fun onPickRow(row: PanelAdapter.Row) {
+        val n = native
+        if (mode == Mode.NATIVE && n != null) {
+            val key = row.key ?: return
+            val c = n.collections?.firstOrNull { !it.all && IG_COLLECTION_KEY + it.id == key } ?: return
+            val reel = n.current ?: return
+            hidePicker()
+            n.saveTo(reel, c) { renderNativeButtons(reel) }
+            renderNativeButtons(reel)
+            return
+        }
         val url = row.key ?: return
         val code = saveCode   // the reel the panel was opened for
         hidePicker()
@@ -654,7 +882,82 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
     /** OK on a comment likes / unlikes it through Instagram's own control. */
     private fun onCommentRow(row: PanelAdapter.Row) {
         val i = row.key?.removePrefix(COMMENT_KEY)?.toIntOrNull() ?: return
+        if (mode == Mode.NATIVE) {
+            val c = nativeComments.getOrNull(i) ?: return
+            native?.toggleCommentLike(c) { renderNativeComments() }
+            renderNativeComments()
+            return
+        }
         bridge.likeComment(i)
+    }
+
+    // ---- native panel ----
+
+    private fun openNativeComments() {
+        val n = native ?: return
+        val reel = n.current
+        nativeComments = emptyList()
+        val empty = commentsEmpty as TextView
+        empty.setText(R.string.loading_comments)
+        if (reel == null) {
+            empty.setText(R.string.no_comments)
+            return
+        }
+        renderNativeButtons(reel)
+        n.loadComments(reel) { list ->
+            if (state.panel != Panel.COMMENTS || n.current?.pk != reel.pk) return@loadComments
+            if (list == null) {
+                empty.setText(R.string.comments_failed)
+                return@loadComments
+            }
+            nativeComments = list
+            renderNativeComments()
+        }
+    }
+
+    private fun renderNativeComments() {
+        if (state.panel != Panel.COMMENTS) return
+        val rows = nativeComments.mapIndexed { i, c ->
+            if (c.caption) {
+                PanelAdapter.Row(c.user.ifEmpty { " " } + "  \u00b7  " + getString(R.string.caption), c.text, subtle = true)
+            } else {
+                val heart = if (c.liked) "\u2665" else "\u2661"
+                val title = c.user.ifEmpty { " " } + "   " + heart + (if (c.likeCount > 0) " " + formatCount(c.likeCount) else "")
+                PanelAdapter.Row(title, c.text, key = COMMENT_KEY + i, media = c.media)
+            }
+        }
+        commentsAdapter.submit(rows)
+        if (!picking) {
+            commentsEmpty.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
+            if (rows.isEmpty()) (commentsEmpty as TextView).setText(R.string.no_comments)
+        }
+    }
+
+    private fun renderNativeButtons(reel: Reel) {
+        if (native?.current?.pk != reel.pk) return
+        (btnLike as TextView).text = getString(if (reel.liked) R.string.btn_liked else R.string.btn_like) +
+            (if (reel.likeCount > 0) "  " + formatCount(reel.likeCount) else "")
+        btnSave.setText(if (reel.saved) R.string.btn_saved else R.string.btn_save)
+    }
+
+    private fun nativeLike() {
+        val n = native ?: return
+        val reel = n.current ?: return
+        n.toggleLike(reel) { renderNativeButtons(reel) }
+        renderNativeButtons(reel)
+    }
+
+    private fun nativeSave() {
+        val n = native ?: return
+        val reel = n.current ?: return
+        n.toggleSave(reel) { renderNativeButtons(reel) }
+        renderNativeButtons(reel)
+    }
+
+    private fun formatCount(n: Int): String = when {
+        n >= 1_000_000 -> String.format(java.util.Locale.US, "%.1fM", n / 1_000_000f)
+        n >= 10_000 -> "${n / 1000}K"
+        else -> String.format(java.util.Locale.US, "%,d", n)
     }
 
     private fun stopPlaylist() {
@@ -663,7 +966,9 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
     }
 
     private fun pageBack() {
-        if (playlist != null || playlistLoading) {
+        if (searchFromNative) {
+            leaveSearch()
+        } else if (playlist != null || playlistLoading) {
             stopPlaylist()
             web.loadUrl(START_URL)
         } else if (web.canGoBack()) {
@@ -769,9 +1074,19 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
 
     // ---- lifecycle ----
 
+    override fun onStart() {
+        super.onStart()
+        if (mode == Mode.NATIVE) native?.start()
+    }
+
+    override fun onStop() {
+        native?.stop()   // players and decoders are freed; onStart resumes at the same reel
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
-        web.onResume()
+        if (mode == Mode.WEB) web.onResume()
         ambient.start()
     }
 
@@ -783,6 +1098,8 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
     }
 
     override fun onDestroy() {
+        native?.destroy()
+        api?.destroy()
         background.destroy()
         web.destroy()
         super.onDestroy()
@@ -795,6 +1112,12 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
         const val ROW_REELS = "row:reels"
         const val ROW_SEARCH = "row:search"
         const val ROW_RETRY = "row:retry"
+        const val ROW_PLAYER = "row:player"
+        const val IG_COLLECTION_KEY = "igc:"
+        const val PREF_PLAYER = "player"
+        const val PLAYER_NATIVE = "native"
+        const val PLAYER_WEB = "web"
+        const val SEARCH_URL = "https://www.instagram.com/explore/search/"
         const val COMMENT_KEY = "comment:"
         const val AUTO_FETCH_DELAY_MS = 4000L
         const val STALE_MS = 5 * 60_000L

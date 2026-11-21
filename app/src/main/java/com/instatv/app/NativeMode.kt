@@ -1,0 +1,379 @@
+package com.instatv.app
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
+import android.widget.FrameLayout
+import androidx.media3.common.util.UnstableApi
+
+/**
+ * Native mode: reels from [IgApi] played by [NativePlayer]. Owns the reels feed and (while one is
+ * open) a collection's list, their paced pagination, auto-advance, skip-on-error, and the panel's
+ * data actions (comments, Like, Save, Save to..., comment Like).
+ */
+@UnstableApi
+class NativeMode(
+    context: Context,
+    private val api: IgApi,
+    host: FrameLayout,
+    column: ColumnGeometry,
+    lowEnd: Boolean,
+    userAgent: String,
+    private val ui: Ui,
+) : NativePlayer.Listener {
+
+    interface Ui {
+        fun onSpinner(show: Boolean)
+        fun onReelShown(reel: Reel)
+        fun onToast(text: String)
+        /** The reel should loop instead of advancing (a panel is open, pointer mode, ...). */
+        fun loopWanted(): Boolean
+        fun string(id: Int, vararg args: Any): String
+    }
+
+    private val main = Handler(Looper.getMainLooper())
+    private val player = NativePlayer(context, host, column, lowEnd, userAgent, this)
+    private val feed = FeedQueue<Reel>({ it.pk })
+    private var collQueue: FeedQueue<Reel>? = null
+    private val q: FeedQueue<Reel> get() = collQueue ?: feed
+
+    var collection: IgCollection? = null
+        private set
+    val inCollection: Boolean get() = collQueue != null
+
+    private var started = false
+    private var resumeAt = 0L                 // position to resume at after onStop
+    private var feedResumeIndex = 0
+    private var feedResumeAt = 0L
+    private var keyAt = 0L                    // uptime of the key press that changed the reel
+    private var timing = false
+    private var timingPlay = false
+    private var advancedFor: String? = null
+    private var errorsInRow = 0
+    private var waitingForMore = false
+    private var reqGen = 0                    // ignores pages for a list that was replaced meanwhile
+
+    var collections: List<IgCollection>? = null
+        private set
+    private var collectionsAt = 0L
+    private var collectionsLoading = false
+    private val collectionsWaiters = ArrayList<() -> Unit>()
+
+    private var comments: List<Comment> = emptyList()
+    private var commentsFor = ""
+
+    val current: Reel? get() = q.current
+    val surface get() = player.surface
+    val hasVideo: Boolean get() = started && player.currentReady
+    val playing: Boolean get() = player.playing
+
+    // ---- lifecycle ----
+
+    /** Builds the players again (onStart / entering native mode) and plays the current reel. */
+    fun start() {
+        if (started) return
+        started = true
+        val r = q.current
+        if (r != null) show(r, resumeAt) else ui.onSpinner(true)
+        maybeFetch()
+    }
+
+    /** Frees the players (onStop / leaving native mode); [start] resumes at the same reel and time. */
+    fun stop() {
+        if (!started) return
+        started = false
+        resumeAt = player.positionMs()
+        player.release()
+        main.removeCallbacksAndMessages(null)
+        ui.onSpinner(false)
+    }
+
+    // ---- remote ----
+
+    fun next(fromKey: Boolean = true, keyTime: Long = SystemClock.uptimeMillis()) {
+        if (fromKey) markKey(keyTime)
+        val r = q.next()
+        if (r != null) {
+            show(r)
+        } else if (q.hasMore) {
+            waitingForMore = true
+            ui.onSpinner(true)
+        } else if (!fromKey) {
+            player.restart()   // end of a list: keep looping the last one
+        }
+        maybeFetch()
+    }
+
+    fun prev(keyTime: Long = SystemClock.uptimeMillis()) {
+        markKey(keyTime)
+        q.prev()?.let { show(it) }
+    }
+
+    fun togglePlay() {
+        player.playing = !player.playing
+    }
+
+    private fun markKey(t: Long) {
+        keyAt = t
+        timing = true
+        timingPlay = true
+    }
+
+    private fun show(r: Reel, startMs: Long = 0) {
+        if (!started) return
+        advancedFor = null
+        val instant = player.show(r, startMs)
+        Log.i(TAG, "show ${q.index} ${r.code} instant=$instant")
+        if (instant) {
+            logSwitch("prepared")
+            main.removeCallbacks(preloadNext)
+            main.postDelayed(preloadNext, PRELOAD_DELAY_MS)
+        }
+        ui.onReelShown(r)
+    }
+
+    private fun logSwitch(how: String) {
+        if (!timing) return
+        timing = false
+        Log.i(TIMING_TAG, "switch ${SystemClock.uptimeMillis() - keyAt} ms ($how) index=${q.index}")
+    }
+
+    private val preloadNext = Runnable { if (started) player.preload(q.peek(1)) }
+
+    // ---- collections as playlists ----
+
+    fun playCollection(c: IgCollection) {
+        if (!inCollection) {
+            feedResumeIndex = feed.index
+            feedResumeAt = player.positionMs()
+        }
+        reqGen++
+        collQueue = FeedQueue({ it.pk }, minGapMs = 1_500)
+        collection = c
+        waitingForMore = false
+        player.clearSpare()
+        ui.onSpinner(true)
+        maybeFetch()
+    }
+
+    /** Back from a collection to the reels feed, at the reel and time it was left. */
+    fun backToFeed(): Boolean {
+        if (!inCollection) return false
+        reqGen++
+        collQueue = null
+        collection = null
+        waitingForMore = false
+        player.clearSpare()
+        feed.moveTo(feedResumeIndex)
+        val r = feed.current
+        if (r != null) show(r, feedResumeAt) else ui.onSpinner(true)
+        maybeFetch()
+        return true
+    }
+
+    // ---- pagination ----
+
+    private val fetchCheck = Runnable { maybeFetch() }
+
+    private fun maybeFetch() {
+        if (api.refused) return
+        val queue = q
+        val now = SystemClock.uptimeMillis()
+        if (!queue.needsMore(now)) {
+            if (!queue.loading && queue.hasMore && queue.remaining <= PREFETCH_AT) {
+                main.removeCallbacks(fetchCheck)
+                main.postDelayed(fetchCheck, 2_100)
+            }
+            return
+        }
+        val cursor = queue.begin(now)
+        val gen = reqGen
+        val c = collection
+        val done: (Page<Reel>?) -> Unit = { page -> onPage(queue, gen, page) }
+        if (c != null) api.collectionItems(c, cursor, done) else api.feed(cursor, queue.lastKeys, done)
+    }
+
+    private fun onPage(queue: FeedQueue<Reel>, gen: Int, page: Page<Reel>?) {
+        if (gen != reqGen || queue !== q) {
+            if (page == null) queue.failed() else queue.append(page)
+            return
+        }
+        if (page == null) {
+            queue.failed()
+            if (queue.current == null || waitingForMore) {
+                if (!api.refused) ui.onToast(ui.string(R.string.toast_reels_failed))
+                ui.onSpinner(false)
+                waitingForMore = false
+            }
+            main.removeCallbacks(fetchCheck)
+            main.postDelayed(fetchCheck, 16_000)
+            return
+        }
+        val hadCurrent = queue.current != null
+        val added = queue.append(page)
+        Log.i(TAG, "page +$added (size ${queue.size}, more=${queue.hasMore})")
+        if (!started) return
+        when {
+            !hadCurrent -> queue.current?.let { show(it) } ?: run {
+                ui.onSpinner(false)
+                ui.onToast(ui.string(R.string.toast_no_reels))
+            }
+            waitingForMore -> {
+                waitingForMore = false
+                next(fromKey = false)
+                return
+            }
+            else -> if (player.currentReady) player.preload(queue.peek(1))   // no-op if already prepared
+        }
+        maybeFetch()
+    }
+
+    // ---- NativePlayer.Listener ----
+
+    override fun onFirstFrame(reel: Reel) {
+        if (reel.pk != q.current?.pk) return
+        errorsInRow = 0
+        logSwitch("loaded")
+        ui.onSpinner(false)
+        main.removeCallbacks(preloadNext)
+        main.postDelayed(preloadNext, PRELOAD_DELAY_MS)
+    }
+
+    override fun onEnded(reel: Reel) {
+        if (reel.pk != q.current?.pk) return
+        if (ui.loopWanted() || !player.playing || advancedFor == reel.pk) {
+            player.restart()
+            return
+        }
+        advancedFor = reel.pk
+        Log.i(TAG, "ended ${reel.code}: advancing")
+        next(fromKey = false)
+    }
+
+    override fun onError(reel: Reel) {
+        if (reel.pk != q.current?.pk) return
+        errorsInRow++
+        Log.w(TAG, "skip ${reel.code} after error ($errorsInRow in a row)")
+        if (errorsInRow >= 3) {
+            // Probably expired video URLs: drop what is queued and read a fresh page.
+            errorsInRow = 0
+            q.dropAfterCurrent()
+        }
+        main.post { if (reel.pk == q.current?.pk) next(fromKey = false) }
+    }
+
+    override fun onPlaying(reel: Reel) {
+        if (!timingPlay || reel.pk != q.current?.pk) return
+        timingPlay = false
+        Log.i(TIMING_TAG, "playing ${SystemClock.uptimeMillis() - keyAt} ms index=${q.index}")
+    }
+
+    override fun onBuffering(buffering: Boolean) {
+        ui.onSpinner(buffering && !player.currentReady)
+    }
+
+    // ---- panel data ----
+
+    fun loadComments(reel: Reel, cb: (List<Comment>?) -> Unit) {
+        if (commentsFor == reel.pk && comments.isNotEmpty()) return cb(comments)
+        api.comments(reel.pk) { list ->
+            if (list != null) {
+                comments = list
+                commentsFor = reel.pk
+            }
+            cb(list)
+        }
+    }
+
+    fun comment(index: Int): Comment? = comments.getOrNull(index)
+
+    fun loadCollections(force: Boolean, cb: () -> Unit) {
+        val stale = SystemClock.uptimeMillis() - collectionsAt > STALE_MS
+        if (!force && collections != null && !stale) return cb()
+        collectionsWaiters.add(cb)
+        if (collectionsLoading) return
+        collectionsLoading = true
+        api.collections { page ->
+            collectionsLoading = false
+            if (page != null) {
+                collections = page.items
+                collectionsAt = SystemClock.uptimeMillis()
+            }
+            val w = collectionsWaiters.toList()
+            collectionsWaiters.clear()
+            w.forEach { it() }
+        }
+    }
+
+    val collectionsLoadingNow: Boolean get() = collectionsLoading
+
+    /** Like / unlike: the reel updates at once, and goes back if Instagram does not confirm. */
+    fun toggleLike(reel: Reel, done: () -> Unit) {
+        val want = !reel.liked
+        reel.liked = want
+        reel.likeCount = (reel.likeCount + if (want) 1 else -1).coerceAtLeast(0)
+        api.setLiked(reel, want) { ok ->
+            if (!ok) {
+                reel.liked = !want
+                reel.likeCount = (reel.likeCount + if (want) -1 else 1).coerceAtLeast(0)
+                ui.onToast(ui.string(R.string.toast_action_failed, ui.string(R.string.btn_like)))
+            }
+            done()
+        }
+    }
+
+    fun toggleSave(reel: Reel, done: () -> Unit) {
+        val want = !reel.saved
+        reel.saved = want
+        api.setSaved(reel, want) { ok ->
+            if (!ok) {
+                reel.saved = !want
+                ui.onToast(ui.string(R.string.toast_action_failed, ui.string(R.string.btn_save)))
+            } else {
+                ui.onToast(ui.string(if (want) R.string.toast_saved else R.string.toast_unsaved))
+            }
+            done()
+        }
+    }
+
+    fun saveTo(reel: Reel, c: IgCollection, done: () -> Unit) {
+        val wasSaved = reel.saved
+        reel.saved = true
+        ui.onToast(ui.string(R.string.toast_saving_to, c.name))
+        api.addToCollection(reel, c) { ok ->
+            if (!ok) reel.saved = wasSaved
+            ui.onToast(ui.string(if (ok) R.string.toast_saved_to else R.string.toast_save_to_failed, c.name))
+            done()
+        }
+    }
+
+    fun toggleCommentLike(c: Comment, done: () -> Unit) {
+        if (c.caption) return
+        val want = !c.liked
+        c.liked = want
+        c.likeCount = (c.likeCount + if (want) 1 else -1).coerceAtLeast(0)
+        api.setCommentLiked(c, want) { ok ->
+            if (!ok) {
+                c.liked = !want
+                c.likeCount = (c.likeCount + if (want) -1 else 1).coerceAtLeast(0)
+                ui.onToast(ui.string(R.string.toast_action_failed, ui.string(R.string.btn_like)))
+            }
+            done()
+        }
+    }
+
+    fun destroy() {
+        stop()
+        main.removeCallbacksAndMessages(null)
+    }
+
+    private companion object {
+        const val TAG = "InstaTV-Native"
+        const val TIMING_TAG = "InstaTV-T"
+        const val PRELOAD_DELAY_MS = 250L
+        const val PREFETCH_AT = 3
+        const val STALE_MS = 5 * 60_000L
+    }
+}

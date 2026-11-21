@@ -7,6 +7,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.PixelCopy
+import android.view.SurfaceView
 import android.widget.ImageView
 
 /**
@@ -26,6 +27,8 @@ class AmbientController(
     private val column: () -> ColumnGeometry?,
     private val shouldRun: () -> Boolean,
     light: Boolean = false,
+    /** Native mode: the player's SurfaceView (window copies do not include SurfaceView layers). */
+    private val surface: () -> SurfaceView? = { null },
 ) {
     private val sampleMs = if (light) LIGHT_SAMPLE_MS else SAMPLE_MS
     private val frameMs = if (light) LIGHT_FRAME_MS else FRAME_MS
@@ -92,17 +95,21 @@ class AmbientController(
         val g = column() ?: return
         val window = activity.window ?: return
         if (busy || window.decorView.width <= 0) return
+        val done = PixelCopy.OnPixelCopyFinishedListener { result ->
+            busy = false
+            if (running && result == PixelCopy.SUCCESS) {
+                sample.getPixels(samplePixels, 0, SAMPLE_W, 0, 0, SAMPLE_W, SAMPLE_H)
+                glow.setTargets(samplePixels, SAMPLE_W, SAMPLE_H)
+            }
+        }
+        val sv = surface()
+        if (sv != null && !sv.holder.surface.isValid) return
         busy = true
         try {
-            PixelCopy.request(window, Rect(g.left, 0, g.left + g.width, g.height), sample, { result ->
-                busy = false
-                if (running && result == PixelCopy.SUCCESS) {
-                    sample.getPixels(samplePixels, 0, SAMPLE_W, 0, 0, SAMPLE_W, SAMPLE_H)
-                    glow.setTargets(samplePixels, SAMPLE_W, SAMPLE_H)
-                }
-            }, main)
+            if (sv != null) PixelCopy.request(sv, sample, done, main)
+            else PixelCopy.request(window, Rect(g.left, 0, g.left + g.width, g.height), sample, done, main)
         } catch (e: IllegalArgumentException) {
-            busy = false   // window not ready yet
+            busy = false   // window / surface not ready yet
         }
     }
 

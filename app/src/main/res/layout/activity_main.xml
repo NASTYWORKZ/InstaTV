@@ -30,6 +30,22 @@
         android:layout_height="match_parent"
         android:layout_gravity="center" />
 
+    <!-- Native mode: the player's SurfaceViews are added here in code; the spinner shows while a reel loads. -->
+    <FrameLayout
+        android:id="@+id/playerHost"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="gone">
+
+        <ProgressBar
+            android:id="@+id/spinner"
+            android:layout_width="56dp"
+            android:layout_height="56dp"
+            android:layout_gravity="center"
+            android:indeterminate="true"
+            android:visibility="gone" />
+    </FrameLayout>
+
     <!-- Side panels live in the black space beside the column; widths are set in code. -->
     <!-- Left panel: Reels, Search, collections -->
     <LinearLayout
