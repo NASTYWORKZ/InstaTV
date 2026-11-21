@@ -1,0 +1,113 @@
+package com.instatv.app
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+
+class IgParseTest {
+    private fun res(name: String): String =
+        javaClass.classLoader!!.getResource("ig/$name")!!.readText()
+
+    @Test fun feedPage() {
+        val p = IgParse.feedPage(res("feed_page.json"))
+        assertEquals(4, p.items.size)
+        assertTrue(p.hasMore)
+        assertEquals("CURSOR_1327", p.cursor)
+        val r = p.items[0]
+        assertEquals("1000000007919", r.pk)
+        assertEquals("C000023757x", r.code)
+        assertEquals("user_1", r.user)
+        assertEquals("sample text 1", r.caption)
+        assertEquals(58, r.likeCount)
+        assertFalse(r.liked)
+        assertFalse(r.saved)                       // has_viewer_saved is null in this feed
+        assertEquals(24, r.commentCount)
+        assertEquals(1280, r.width)
+        assertEquals(590, r.height)
+        assertEquals(3, r.videos.size)             // three types (redaction gave each its own URL)
+        assertTrue(r.dash!!.contains("<MPD"))
+        assertEquals(62400L, r.durationMs)         // from the MPD
+        assertTrue(UrlPolicy.isMediaUrl(r.thumb))
+        assertEquals(720, p.items[3].width)
+        assertEquals(1280, p.items[3].height)
+    }
+
+    @Test fun savedPosts() {
+        val p = IgParse.mediaPage(res("saved_posts.json"))
+        assertEquals(3, p.items.size)
+        assertTrue(p.hasMore)
+        assertEquals("CURSOR_1956", p.cursor)
+        val r = p.items[0]
+        assertTrue(r.saved)
+        assertEquals(listOf("1000000514735"), r.savedCollections)
+        assertEquals(22058L, r.durationMs)
+        assertEquals(2100541, r.videos[0].bandwidth)
+        assertEquals(720, r.videos[0].width)
+    }
+
+    @Test fun comments() {
+        val c = IgParse.comments(res("comments.json"))
+        assertEquals(7, c.size)
+        assertTrue(c[0].caption)
+        assertEquals("sample text 5", c[0].text)
+        assertEquals("user_5", c[0].user)
+        assertFalse(c[1].caption)
+        assertEquals("user_10", c[1].user)
+        assertEquals(1293, c[1].likeCount)
+        assertNull(c[1].media)
+        // GIF comment: no text, webp from giphy_media_info
+        assertEquals("", c[2].text)
+        assertEquals("https://cdn.fbsbx.com/v/redacted_48.webp?efg=x", c[2].media)
+        assertTrue(c[3].liked)
+        assertEquals("1000000364274", c[3].pk)
+    }
+
+    @Test fun collections() {
+        val p = IgParse.collections(res("collections.json"))
+        assertEquals(2, p.items.size)
+        assertFalse(p.hasMore)
+        assertTrue(p.items[0].all)
+        assertEquals("ALL_MEDIA_AUTO_COLLECTION", p.items[0].id)
+        assertEquals("All Posts", p.items[0].name)
+        assertEquals(59, p.items[0].count)
+        assertTrue(UrlPolicy.isMediaUrl(p.items[0].cover))
+        assertFalse(p.items[1].all)
+        assertEquals("1000000514735", p.items[1].id)
+        assertEquals("Collection 654", p.items[1].name)
+        assertTrue(UrlPolicy.isMediaUrl(p.items[1].cover))
+    }
+
+    @Test fun badResponsesThrow() {
+        for (body in listOf("", "<!DOCTYPE html><html>", "{\"data\":{}}", "{\"require_login\":true}",
+            "{\"message\":\"checkpoint_required\",\"status\":\"fail\"}", "{\"items\": 3}")) {
+            try {
+                IgParse.feedPage(body)
+                fail("feed accepted: $body")
+            } catch (e: IgParse.BadResponse) { /* expected */ }
+        }
+        try {
+            IgParse.comments("{\"status\":\"ok\"}")
+            fail()
+        } catch (e: IgParse.BadResponse) { /* expected */ }
+    }
+
+    @Test fun reelRejectsUnsafeOrUnplayable() {
+        val ok = "{\"pk\":\"123\",\"code\":\"Abc_12-x\",\"video_versions\":[{\"url\":\"https://scontent.cdninstagram.com/v/a.mp4\",\"width\":720,\"height\":1280}]}"
+        assertEquals("123", IgParse.reel(org.json.JSONObject(ok))!!.pk)
+        val evilUrl = ok.replace("https://scontent.cdninstagram.com", "https://evil.example.com")
+        assertNull(IgParse.reel(org.json.JSONObject(evilUrl)))
+        val badCode = ok.replace("Abc_12-x", "../../x")
+        assertNull(IgParse.reel(org.json.JSONObject(badCode)))
+        val photo = "{\"pk\":\"123\",\"code\":\"Abc_12-x\"}"
+        assertNull(IgParse.reel(org.json.JSONObject(photo)))
+    }
+
+    @Test fun mutationReplies() {
+        assertTrue(IgParse.mutationOk("{\"data\":{\"xig_media_like\":{\"success\":true}}}", "xig_media_like"))
+        assertFalse(IgParse.mutationOk("{\"data\":{\"xig_media_like\":null},\"errors\":[{\"message\":\"x\"}]}", "xig_media_like"))
+        assertFalse(IgParse.mutationOk("<html>", "xig_media_like"))
+    }
+}

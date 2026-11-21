@@ -1,0 +1,210 @@
+package com.instatv.app
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Pure parsers for the web endpoints in docs/ig-web-api-notes.md. Defensive: unknown or missing
+ * fields give defaults, items that cannot be played / shown are skipped, and a response without the
+ * expected root throws [BadResponse] (the caller counts those towards falling back to web mode).
+ */
+object IgParse {
+    class BadResponse(msg: String) : Exception(msg)
+
+    const val MAX_PAGE = 60
+    const val MAX_COMMENTS = 80
+
+    private val PK = Regex("^[0-9]{1,30}$")
+    private val COLLECTION_ID = Regex("^[0-9]{1,30}$|^ALL_MEDIA_AUTO_COLLECTION$")
+    private val CURSOR = Regex("^[A-Za-z0-9_=+/.:-]{1,2000}$")
+
+    /** Parses a body that must be a JSON object; GraphQL error-only replies are bad responses. */
+    fun obj(body: String): JSONObject {
+        val t = body.trim()
+        if (!t.startsWith("{")) throw BadResponse("not json")
+        val o = try { JSONObject(t) } catch (e: Exception) { throw BadResponse("bad json") }
+        if (o.optBoolean("require_login", false)) throw BadResponse("login")
+        val msg = o.optString("message", "")
+        if (msg == "checkpoint_required" || msg == "login_required") throw BadResponse(msg)
+        return o
+    }
+
+    /** Reels feed: PolarisClipsTabRootPaginationQuery. */
+    fun feedPage(body: String): Page<Reel> {
+        val conn = obj(body).optJSONObject("data")?.optJSONObject("xdt_api__v1__clips__home__connection_v2")
+            ?: throw BadResponse("no feed connection")
+        val edges = conn.optJSONArray("edges") ?: throw BadResponse("no edges")
+        val out = ArrayList<Reel>()
+        for (i in 0 until minOf(edges.length(), MAX_PAGE)) {
+            val media = edges.optJSONObject(i)?.optJSONObject("node")?.optJSONObject("media") ?: continue
+            reel(media)?.let { out.add(it) }
+        }
+        val info = conn.optJSONObject("page_info")
+        val cursor = info?.let { str(it, "end_cursor") }?.takeIf { CURSOR.matches(it) }
+        return Page(out, cursor, info?.optBoolean("has_next_page", false) == true && cursor != null)
+    }
+
+    /** REST media lists: /api/v1/feed/saved/posts/ and /api/v1/feed/collection/<id>/posts/. */
+    fun mediaPage(body: String): Page<Reel> {
+        val o = obj(body)
+        val items = o.optJSONArray("items") ?: throw BadResponse("no items")
+        val out = ArrayList<Reel>()
+        for (i in 0 until minOf(items.length(), MAX_PAGE)) {
+            val it = items.optJSONObject(i) ?: continue
+            reel(it.optJSONObject("media") ?: it)?.let { r -> out.add(r) }
+        }
+        val cursor = str(o, "next_max_id")?.takeIf { CURSOR.matches(it) }
+        return Page(out, cursor, o.optBoolean("more_available", false) && cursor != null)
+    }
+
+    /** One media dict; null unless it is a playable video with a valid pk and code. */
+    fun reel(m: JSONObject): Reel? {
+        val pk = (str(m, "pk") ?: str(m, "id")?.substringBefore('_'))?.takeIf { PK.matches(it) } ?: return null
+        val code = str(m, "code")?.takeIf { PageBridge.REEL_CODE.matches(it) } ?: return null
+        val videos = ArrayList<Video>()
+        val seen = HashSet<String>()
+        m.optJSONArray("video_versions")?.let { arr ->
+            for (i in 0 until minOf(arr.length(), 12)) {
+                val v = arr.optJSONObject(i) ?: continue
+                val url = str(v, "url")?.takeIf { UrlPolicy.isMediaUrl(it) } ?: continue
+                if (seen.add(url)) videos.add(Video(url, v.optInt("width", 0), v.optInt("height", 0), v.optInt("bandwidth", 0)))
+            }
+        }
+        val dash = str(m, "video_dash_manifest")?.takeIf { it.length in 100..200_000 && it.contains("<MPD") }
+        if (videos.isEmpty() && dash == null) return null
+        val w = m.optInt("original_width", videos.firstOrNull()?.width ?: 0)
+        val h = m.optInt("original_height", videos.firstOrNull()?.height ?: 0)
+        val savedIds = ArrayList<String>()
+        m.optJSONArray("saved_collection_ids")?.let { a ->
+            for (i in 0 until minOf(a.length(), 100)) (a.opt(i)?.toString())?.takeIf { PK.matches(it) }?.let { savedIds.add(it) }
+        }
+        val durS = m.optDouble("video_duration", Double.NaN)
+        val durationMs = when {
+            !durS.isNaN() && durS > 0 -> (durS * 1000).toLong()
+            dash != null -> Renditions.dashDurationMs(dash)
+            else -> 0L
+        }
+        return Reel(
+            pk = pk,
+            code = code,
+            user = clean(m.optJSONObject("user")?.let { str(it, "username") }, 64),
+            caption = clean(m.optJSONObject("caption")?.let { str(it, "text") }, 2200),
+            likeCount = m.optInt("like_count", 0).coerceAtLeast(0),
+            liked = m.optBoolean("has_liked", false),
+            saved = m.optBoolean("has_viewer_saved", false) || savedIds.isNotEmpty(),
+            savedCollections = savedIds,
+            commentCount = m.optInt("comment_count", 0).coerceAtLeast(0),
+            thumb = firstImage(m),
+            durationMs = durationMs,
+            width = w,
+            height = h,
+            videos = videos,
+            dash = dash,
+            trackingToken = token(m, "organic_tracking_token"),
+            loggingToken = token(m, "logging_info_token"),
+            inventorySource = token(m, "inventory_source"),
+            commentsDisabled = m.optBoolean("comments_disabled", false),
+        )
+    }
+
+    /** /api/v1/media/<pk>/comments/: the caption first (if any), then the comments in order. */
+    fun comments(body: String): List<Comment> {
+        val o = obj(body)
+        val arr = o.optJSONArray("comments") ?: throw BadResponse("no comments")
+        val out = ArrayList<Comment>()
+        o.optJSONObject("caption")?.let { c ->
+            val text = clean(str(c, "text"), 2200)
+            if (text.isNotEmpty()) {
+                out.add(Comment(str(c, "pk") ?: "", clean(c.optJSONObject("user")?.let { str(it, "username") }, 64), text, null, 0, false, caption = true))
+            }
+        }
+        for (i in 0 until arr.length()) {
+            if (out.size >= MAX_COMMENTS) break
+            val c = arr.optJSONObject(i) ?: continue
+            val pk = str(c, "pk")?.takeIf { PK.matches(it) } ?: continue
+            val text = clean(str(c, "text"), 2000)
+            val media = gif(c)
+            if (text.isEmpty() && media == null) continue
+            out.add(
+                Comment(
+                    pk, clean(c.optJSONObject("user")?.let { str(it, "username") }, 64), text, media,
+                    c.optInt("comment_like_count", 0).coerceAtLeast(0), c.optBoolean("has_liked_comment", false),
+                ),
+            )
+        }
+        return out
+    }
+
+    /** PolarisProfileSavedTabContentQuery: "All posts" and named collections (audio / playlists skipped). */
+    fun collections(body: String): Page<IgCollection> {
+        val conn = obj(body).optJSONObject("data")?.optJSONObject("viewer")
+            ?.optJSONObject("collections_unified_with_auto_collections") ?: throw BadResponse("no collections")
+        val edges = conn.optJSONArray("edges") ?: throw BadResponse("no edges")
+        val out = ArrayList<IgCollection>()
+        for (i in 0 until minOf(edges.length(), PageBridge.MAX_COLLECTIONS)) {
+            val n = edges.optJSONObject(i)?.optJSONObject("node") ?: continue
+            val type = n.optString("__typename", "")
+            val all = type == "IGAllMediaAutoCollection"
+            if (!all && type != "MediaCollection") continue
+            val id = str(n, "collection_id")?.takeIf { COLLECTION_ID.matches(it) } ?: continue
+            val name = clean(str(n, "collection_name"), 100)
+            if (name.isEmpty()) continue
+            val cover = n.optJSONObject("cover_media")?.let { firstImage(it) }
+                ?: n.optJSONArray("cover_media_list")?.optJSONObject(0)?.let { firstImage(it) }
+            out.add(IgCollection(id, name, cover, n.optInt("collection_media_count", 0), all))
+        }
+        val info = conn.optJSONObject("page_info")
+        val cursor = info?.let { str(it, "end_cursor") }?.takeIf { CURSOR.matches(it) }
+        return Page(out, cursor, info?.optBoolean("has_next_page", false) == true && cursor != null)
+    }
+
+    /** A mutation reply: true when data.<root> is present and there are no errors. */
+    fun mutationOk(body: String, root: String): Boolean {
+        val o = try { obj(body) } catch (e: BadResponse) { return false }
+        if (o.optJSONArray("errors")?.length() ?: 0 > 0) return false
+        val d = o.optJSONObject("data") ?: return false
+        return d.has(root) && !d.isNull(root)
+    }
+
+    private fun gif(c: JSONObject): String? {
+        val images = c.optJSONObject("giphy_media_info")?.optJSONObject("images") ?: return null
+        val fh = images.optJSONObject("fixed_height") ?: images.keys().asSequence().mapNotNull { images.optJSONObject(it) }.firstOrNull()
+            ?: return null
+        return (str(fh, "webp") ?: str(fh, "url"))?.takeIf { UrlPolicy.isMediaUrl(it) }
+            ?: str(fh, "url")?.takeIf { UrlPolicy.isMediaUrl(it) }
+    }
+
+    /** A thumbnail around 480-720 px wide from image_versions2.candidates (first valid as fallback). */
+    private fun firstImage(m: JSONObject): String? {
+        val arr: JSONArray = m.optJSONObject("image_versions2")?.optJSONArray("candidates") ?: return null
+        var best: String? = null
+        var bestScore = Int.MAX_VALUE
+        for (i in 0 until minOf(arr.length(), 30)) {
+            val c = arr.optJSONObject(i) ?: continue
+            val url = str(c, "url")?.takeIf { UrlPolicy.isMediaUrl(it) } ?: continue
+            val w = c.optInt("width", 0)
+            val score = if (w == 0) 10_000 else kotlin.math.abs(w - 480)
+            if (score < bestScore) {
+                best = url
+                bestScore = score
+            }
+        }
+        return best
+    }
+
+    private fun token(m: JSONObject, key: String): String =
+        str(m, key)?.takeIf { it.length <= 2000 && it.none { ch -> ch.isWhitespace() } } ?: ""
+
+    /** String or number field as a string; null when missing / JSON null. */
+    private fun str(o: JSONObject, key: String): String? {
+        if (!o.has(key) || o.isNull(key)) return null
+        return when (val v = o.opt(key)) {
+            is String -> v
+            is Number -> if (v is Double || v is Float) v.toLong().toString() else v.toString()
+            else -> null
+        }
+    }
+
+    private fun clean(s: String?, max: Int): String =
+        (s ?: "").replace(Regex("[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F]"), "").replace(Regex("[ \\t]+"), " ").trim().take(max)
+}
