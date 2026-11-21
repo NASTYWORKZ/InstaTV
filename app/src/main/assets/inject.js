@@ -13,10 +13,12 @@
     comment: 'svg[aria-label="Comment"]',
     close: 'svg[aria-label="Close"], [aria-label="Close"]',
     mute: '[aria-label*="udio"]',
-    searchLink: 'a[href="/explore/"], a[href*="/explore/search"]',
+    searchLink: 'a[href="/explore/search/"]',
+    exploreLink: 'a[href="/explore/"]',
     reelsLink: 'a[href="/reels/"]',
-    profileLink: 'a[href^="/"] img[alt*="profile picture"], a[href^="/"] svg[aria-label="Profile"]',
+    profileLink: 'a[href^="/"] svg[aria-label="Profile"]',   // navigation Profile link only, never avatars
     dialog: '[role="dialog"]',
+    composer: 'textarea, input, [contenteditable="true"], [role="textbox"]',
     clickable: 'button, [role="button"], a',
     savedLink: 'a[href*="/saved/"]',
     postLink: 'a[href*="/p/"], a[href*="/reel/"]',
@@ -26,6 +28,7 @@
     // text patterns
     saveToCollectionText: /^(save to collection|add to collection|save to…?|add to…?)$/i,
     appBannerText: /^(open( in)? (the )?app|use the app|get the app|open instagram)$/i,
+    addCommentText: /add a comment/i,
     commentNoise: /^(reply|replies|see translation|view all.*|view replies.*|hide replies|\d+\s*[smhdwy]|\d+\s*(likes?|replies?)|like|liked by.*|edited|author|pinned|verified|·|•)$/i,
     usernameHref: /^\/([A-Za-z0-9._]{1,30})\/$/,
     username: /^[A-Za-z0-9._]{1,30}$/,
@@ -119,6 +122,12 @@
     return document.scrollingElement || document.documentElement;
   }
 
+  /** next / prev / togglePlay act only on reel and post pages. */
+  function onReelOrPost() {
+    var t = pageType();
+    return t === 'reel' || t === 'post';
+  }
+
   function step(dir) {
     var v = currentVideo();
     if (!v) return false;
@@ -161,12 +170,24 @@
     return topDialog();
   }
 
-  /** Marks dialogs that appear within 3s after opening comments as the comment sheet. */
+  /** Comment content: the "Add a comment" composer plus at least one profile link. */
+  function isCommentSheet(d) {
+    var composer = SEL.addCommentText.test(text(d)) || all(SEL.composer, d).some(function (el) {
+      return SEL.addCommentText.test((el.getAttribute('placeholder') || '') + ' ' + (el.getAttribute('aria-label') || ''));
+    });
+    var profile = all(SEL.userLink, d).some(function (a) {
+      var m = SEL.usernameHref.exec(a.getAttribute('href') || '');
+      return !!m && !SEL.reservedPaths.test(m[0]);
+    });
+    return composer && profile;
+  }
+
+  /** Marks the dialog that appears within 3s after opening comments, but only if it is the comment sheet. */
   function markNewSheet(before) {
     var started = Date.now();
     var timer = setInterval(function () {
       try {
-        var fresh = all(SEL.dialog).filter(function (d) { return before.indexOf(d) < 0; });
+        var fresh = all(SEL.dialog).filter(function (d) { return before.indexOf(d) < 0 && isCommentSheet(d); });
         if (fresh.length) {
           fresh[fresh.length - 1].setAttribute('data-instatv-sheet', '1');
           clearInterval(timer);
@@ -341,16 +362,22 @@
   }
 
   var ACTIONS = {
-    next: function () { return step(1); },
-    prev: function () { return step(-1); },
+    next: function () { return onReelOrPost() && step(1); },
+    prev: function () { return onReelOrPost() && step(-1); },
     togglePlay: function () {
+      if (!onReelOrPost()) return false;
       var v = currentVideo();
       if (!v) return false;
       if (v.paused) { var p = v.play(); if (p && p.catch) p.catch(function () {}); } else v.pause();
       return true;
     },
     like: function () { return click(inCurrentReel(SEL.like)); },
-    save: function () { return click(inCurrentReel(SEL.save)); },
+    save: function () {
+      var el = inCurrentReel(SEL.save);
+      // Already saved: clicking would remove it, so leave it to pointer mode.
+      if (el && el.matches && el.matches(SEL.saved)) return false;
+      return click(el);
+    },
     saveToCollection: function () {
       var el = inCurrentReel(SEL.save);
       if (!el) return false;
@@ -392,6 +419,7 @@
       var d = document.querySelector('[data-instatv-sheet]');
       if (!d) return true;
       d.removeAttribute('data-instatv-sheet');
+      if (!isCommentSheet(d)) return true;   // re-check: never act on anything but the comment sheet
       var c = all(SEL.close, d)[0];
       if (c) return click(c);
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
@@ -404,9 +432,9 @@
       return true;
     },
     goSearch: function () {
-      var a = document.querySelector(SEL.searchLink);
+      var a = document.querySelector(SEL.searchLink) || document.querySelector(SEL.exploreLink);
       if (a) return click(a);
-      location.assign('/explore/search/');
+      location.assign('/explore/');
       return true;
     },
     mute: function () {

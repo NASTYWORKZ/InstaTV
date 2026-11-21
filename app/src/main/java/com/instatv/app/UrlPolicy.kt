@@ -4,12 +4,12 @@ import java.net.URI
 
 /** Pure URL checks, kept free of android.* so they run in JVM unit tests. */
 object UrlPolicy {
-    /** Main-frame navigation is allowed only to Instagram and the Facebook login hosts, over http(s). */
+    /** Main-frame navigation is allowed only to instagram.com and its subdomains, over http(s). */
     fun isAllowedNavigation(scheme: String?, host: String?): Boolean {
         val s = scheme?.lowercase() ?: return false
         if (s != "https" && s != "http") return false
         val h = host?.lowercase()?.trimEnd('.') ?: return false
-        return h == "instagram.com" || h.endsWith(".instagram.com") || h.endsWith(".facebook.com")
+        return h == "instagram.com" || h.endsWith(".instagram.com")
     }
 
     /** URLs scraped from the page (collections, playlist) must be https://www.instagram.com/... */

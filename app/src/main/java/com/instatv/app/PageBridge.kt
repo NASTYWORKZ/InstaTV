@@ -70,7 +70,8 @@ class PageBridge(private val webView: WebView, private val listener: Listener) {
     private fun asset(name: String): String =
         webView.context.assets.open(name).bufferedReader().use { it.readText() }
 
-    private inner class Native {
+    /** Public so WebView's JavaScript bridge can reflect on it; only [post] is exposed to the page. */
+    inner class Native {
         /** Called on a WebView binder thread with page-controlled data. */
         @JavascriptInterface
         fun post(kind: String?, json: String?) {

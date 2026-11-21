@@ -2,7 +2,8 @@
    Selectors use roles, aria-labels, hrefs and structure only, never Instagram's generated class names.
    Nothing here touches the login page or dialogs we did not open (cookie consent, prompts stay usable). */
 
-html, body {
+html:not([data-instatv-page="login"]),
+html:not([data-instatv-page="login"]) body {
   background: #000 !important;
 }
 
@@ -17,8 +18,8 @@ a[href*="play.google.com"],
 a[href*="apps.apple.com"],
 a[href*="itunes.apple.com"],
 a[href^="intent:"],
-div:has(> a[href*="play.google.com"]),
-div:has(> a[href*="apps.apple.com"]),
+html:not([data-instatv-page="login"]) div:has(> a[href*="play.google.com"]),
+html:not([data-instatv-page="login"]) div:has(> a[href*="apps.apple.com"]),
 [data-instatv-hide] {
   display: none !important;
 }
@@ -40,8 +41,9 @@ html[data-instatv-page="reel"] div:has(svg[aria-label="Like"], svg[aria-label="U
   pointer-events: none !important;
 }
 
-/* Instagram's comment sheet while the native comments panel is open: invisible, still scrapeable. */
-[data-instatv-sheet] {
+/* Instagram's comment sheet while the native comments panel is open: invisible, still scrapeable.
+   inject.js marks only a dialog that holds the comment composer and profile links. */
+html[data-instatv-comments="1"] [data-instatv-sheet] {
   opacity: 0 !important;
   pointer-events: none !important;
 }

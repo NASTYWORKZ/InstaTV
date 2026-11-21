@@ -5,17 +5,23 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class UrlPolicyTest {
-    @Test fun allowsInstagramAndFacebookLogin() {
+    @Test fun allowsInstagramHosts() {
         assertTrue(UrlPolicy.isAllowedNavigation("https", "www.instagram.com"))
         assertTrue(UrlPolicy.isAllowedNavigation("https", "instagram.com"))
         assertTrue(UrlPolicy.isAllowedNavigation("https", "help.instagram.com"))
-        assertTrue(UrlPolicy.isAllowedNavigation("https", "m.facebook.com"))
         assertTrue(UrlPolicy.isAllowedNavigation("HTTPS", "WWW.INSTAGRAM.COM"))
+    }
+
+    @Test fun blocksFacebookHosts() {
+        assertFalse(UrlPolicy.isAllowedNavigation("https", "facebook.com"))
+        assertFalse(UrlPolicy.isAllowedNavigation("https", "www.facebook.com"))
+        assertFalse(UrlPolicy.isAllowedNavigation("https", "m.facebook.com"))
     }
 
     @Test fun blocksOtherHostsAndSchemes() {
         assertFalse(UrlPolicy.isAllowedNavigation("https", "evil.com"))
         assertFalse(UrlPolicy.isAllowedNavigation("https", "notinstagram.com"))
+        assertFalse(UrlPolicy.isAllowedNavigation("https", "evilinstagram.com"))
         assertFalse(UrlPolicy.isAllowedNavigation("https", "instagram.com.evil.com"))
         assertFalse(UrlPolicy.isAllowedNavigation("intent", "www.instagram.com"))
         assertFalse(UrlPolicy.isAllowedNavigation("market", "details"))

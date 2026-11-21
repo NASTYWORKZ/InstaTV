@@ -1,6 +1,7 @@
 package com.instatv.app
 
 import android.content.pm.ApplicationInfo
+import android.net.Uri
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.View
@@ -105,7 +106,7 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener {
             }
 
             override fun onPageFinished(view: WebView, url: String?) {
-                bridge.inject()
+                if (isInstagramPage(url)) bridge.inject()
                 if (collectionPending) {
                     collectionPending = false
                     playlistRequested = true
@@ -114,7 +115,7 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener {
             }
 
             override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
-                bridge.inject()
+                if (isInstagramPage(url)) bridge.inject()
             }
 
             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
@@ -122,6 +123,12 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener {
                 return true
             }
         }
+    }
+
+    /** Page JS and CSS are injected only into pages on instagram.com or one of its subdomains. */
+    private fun isInstagramPage(url: String?): Boolean {
+        val u = Uri.parse(url ?: return false)
+        return UrlPolicy.isAllowedNavigation(u.scheme, u.host)
     }
 
     // ---- keys ----
