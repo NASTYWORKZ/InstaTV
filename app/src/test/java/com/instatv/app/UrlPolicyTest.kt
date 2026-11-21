@@ -86,4 +86,10 @@ class UrlPolicyTest {
         assertFalse(UrlPolicy.isMediaUrl("data:image/gif;base64,AAA"))
         assertFalse(UrlPolicy.isMediaUrl(null))
     }
+
+    @Test fun searchPages() {
+        assertTrue(UrlPolicy.isSearchPage("https://www.instagram.com/explore/"))
+        assertTrue(UrlPolicy.isSearchPage("https://www.instagram.com/explore/search/"))
+        assertFalse(UrlPolicy.isSearchPage("https://www.instagram.com/reels/"))
+    }
 }

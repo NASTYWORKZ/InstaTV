@@ -9,6 +9,8 @@
     <string name="toast_not_found">Couldn\'t find %1$s, try pointer mode (hold OK)</string>
 
     <string name="btn_like">Like</string>
+    <string name="btn_liked">Liked</string>
+    <string name="caption">caption</string>
     <string name="btn_save">Save</string>
     <string name="btn_save_to">Save to…</string>
     <string name="no_comments">No comments loaded</string>

@@ -59,6 +59,9 @@ object UrlPolicy {
 
     private val MEDIA_HOSTS = listOf("cdninstagram.com", "fbcdn.net", "fbsbx.com", "giphy.com")
 
+    /** Instagram's search / explore pages. */
+    fun isSearchPage(url: String?): Boolean = path(url)?.startsWith("/explore/") ?: false
+
     /** The Reels feed (https://www.instagram.com/reels/ or /reels/<id>/). */
     fun isReelsFeed(url: String?): Boolean = path(url)?.startsWith("/reels/") ?: false
 

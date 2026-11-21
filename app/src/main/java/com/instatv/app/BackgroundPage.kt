@@ -52,6 +52,8 @@ class BackgroundPage(
         host.addView(web, 0, FrameLayout.LayoutParams(column.width, column.height, Gravity.CENTER))
         setup(web)
         web.settings.mediaPlaybackRequiresUserGesture = true   // never plays sound in the background
+        // Instagram lists saved collections (tiles with names) only to desktop browsers.
+        web.settings.userAgentString = DESKTOP_USER_AGENT
         bridge = PageBridge(web, this)
         web.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -132,5 +134,7 @@ class BackgroundPage(
 
     private companion object {
         const val TIMEOUT_MS = 30_000L
+        const val DESKTOP_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+            "(KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36"
     }
 }

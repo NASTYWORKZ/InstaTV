@@ -21,6 +21,7 @@ class PageBridge(private val webView: WebView, private val listener: Listener) {
         val media: String? = null,
         val liked: Boolean = false,
         val likes: String = "",
+        val likeable: Boolean = true,   // false for the caption (no per-comment Like control)
     )
     data class Collection(val name: String, val url: String, val cover: String? = null)
 
@@ -29,6 +30,7 @@ class PageBridge(private val webView: WebView, private val listener: Listener) {
         fun onCollections(items: List<Collection>)
         fun onPlaylist(urls: List<String>)   // post URLs of the opened collection
         fun onActionFailed(name: String)
+        fun onVideoEnded() {}               // the current video reached its end (it loops on the page)
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -63,6 +65,19 @@ class PageBridge(private val webView: WebView, private val listener: Listener) {
 
     fun requestComments() = request("comments")
 
+    /** Like state of the current reel: true / false, or null when unknown. */
+    fun likeState(cb: (Boolean?) -> Unit) {
+        webView.evaluateJavascript("(function(){try{return window.InstaTV?InstaTV.likeState():''}catch(e){return ''}})()") { r ->
+            cb(
+                when (r) {
+                    "\"liked\"" -> true
+                    "\"unliked\"" -> false
+                    else -> null
+                },
+            )
+        }
+    }
+
     /** Likes / unlikes comment [index] of the last scrape (Instagram's own per-comment control). */
     fun likeComment(index: Int) {
         webView.evaluateJavascript(
@@ -95,6 +110,7 @@ class PageBridge(private val webView: WebView, private val listener: Listener) {
                     "comments" -> parseComments(json).let { { listener.onComments(it) } }
                     "collections" -> parseCollections(json).let { { listener.onCollections(it) } }
                     "playlist" -> parsePlaylist(json).let { { listener.onPlaylist(it) } }
+                    "ended" -> { { listener.onVideoEnded() } }
                     "actionResult" -> parseFailedAction(json)?.let { { listener.onActionFailed(it) } } ?: return
                     else -> return
                 }
@@ -151,7 +167,7 @@ class PageBridge(private val webView: WebView, private val listener: Listener) {
                 val media = o.optString("media", "").takeIf { UrlPolicy.isMediaUrl(it) }
                 val likes = clean(o.optString("likes", ""), 16)
                 if (text.isNotEmpty() || media != null) {
-                    out.add(Comment(user, text, media, o.optBoolean("liked", false), likes))
+                    out.add(Comment(user, text, media, o.optBoolean("liked", false), likes, o.optBoolean("likeable", true)))
                 }
             }
             return out

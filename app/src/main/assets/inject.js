@@ -41,7 +41,9 @@
     commentsPath: /\/comments\/?$/,
     savedPath: /^\/[A-Za-z0-9._]{1,30}\/saved\/?$/,
     postPath: /^(?:\/[A-Za-z0-9._]{1,30})?\/(p|reel)\/([A-Za-z0-9_-]+)\/?$/,
-    collectionHref:/^\/[A-Za-z0-9._]{1,30}\/saved\/(all-posts|[^/]+\/\d+)\/?$/,
+    allPostsHref: /\/saved\/all-posts\/?$/,
+    cssUrl: /url\(["']?([^"')]+)["']?\)/,
+    collectionHref: /^\/[A-Za-z0-9._]{1,30}\/saved\/(all-posts|[^/]+\/\d+)\/?$/,
     reservedPaths: /^\/(explore|reels|reel|p|accounts|direct|stories|about|legal|developer|web|challenge)\//
   };
 
@@ -94,8 +96,10 @@
 
   /** The match (outside dialogs) whose box is closest to the current video; first visible one without a video. */
   function inCurrentReel(sel) {
+    // Never the comment sheet's own per-comment controls (it is open while the native panel is).
+    var sheet = findCommentSheet();
     var nodes = all(sel).filter(function (n) {
-      if (inDialog(n)) return false;
+      if (inDialog(n) || n.closest('[data-instatv-sheet]') || (sheet && sheet.contains(n))) return false;
       var r = n.getBoundingClientRect();
       return r.width > 0 && r.height > 0;
     });
@@ -360,6 +364,7 @@
         text: body.slice(0, 2000),
         media: media,
         liked: !!(likeEl && likeEl.matches(SEL.liked)),
+        likeable: !!likeEl,
         likes: count ? count[1] : ''
       });
     });
@@ -413,28 +418,37 @@
   }
 
   // ---- collections ----
+  /** Cover image of a tile: an <img> or a CSS background-image (desktop collection tiles). */
   function coverOf(a) {
-    var img = a && a.querySelector('img');
+    if (!a) return '';
+    var img = a.querySelector('img');
     var src = img ? (img.currentSrc || img.src || '') : '';
-    return SEL.mediaUrl.test(src) ? src : '';
+    if (!SEL.mediaUrl.test(src)) {
+      src = '';
+      all('*', a).some(function (e) {
+        var m = SEL.cssUrl.exec(e.style && e.style.backgroundImage || '');
+        if (m && SEL.mediaUrl.test(m[1])) { src = m[1]; return true; }
+        return false;
+      });
+    }
+    return src;
   }
 
-  /** "All saved posts" (the saved root itself, when it shows posts) first, then named collections. */
+  /**
+   * The saved page lists collection tiles when served to a desktop browser (background WebView):
+   * "All Posts" (/<user>/saved/all-posts/) and named ones (/<user>/saved/<name>/<id>/). The phone
+   * layout shows only the grid of all saved posts; then that grid is offered as "All saved posts".
+   */
   function scrapeCollections(doc, user) {
     var out = [], seen = {};
     var base = '/' + user + '/saved/';
-    var firstPost = all(SEL.postLink, doc)[0];
-    if (firstPost) {
-      var root = location.origin + base;
-      seen[root] = true;
-      out.push({ name: 'All saved posts', url: root, cover: coverOf(firstPost) });
-    }
     all(SEL.savedLink, doc).forEach(function (a) {
       if (out.length >= 100) return;
       var href = a.getAttribute('href') || '';
       if (href.indexOf(base) !== 0 || !SEL.collectionHref.test(href)) return;
-      var raw = (a.innerText || a.textContent || '').trim().split(/\n/)[0];
-      var name = (raw || a.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+      var all_ = SEL.allPostsHref.test(href);
+      var raw = (a.getAttribute('aria-label') || a.innerText || a.textContent || '').trim().split(/\n/)[0];
+      var name = all_ ? 'All saved posts' : raw.replace(/\s+/g, ' ').trim();
       if (!name) {
         var img = a.querySelector('img[alt]');
         name = img ? (img.getAttribute('alt') || '').trim() : '';
@@ -442,8 +456,13 @@
       var url = new URL(href, location.origin).href;
       if (!name || seen[url]) return;
       seen[url] = true;
-      out.push({ name: name.slice(0, 100), url: url, cover: coverOf(a) });
+      var item = { name: name.slice(0, 100), url: url, cover: coverOf(a) };
+      if (all_) out.unshift(item); else out.push(item);
     });
+    if (!out.length) {
+      var firstPost = all(SEL.postLink, doc)[0];
+      if (firstPost) out.push({ name: 'All saved posts', url: location.origin + base, cover: coverOf(firstPost) });
+    }
     return out;
   }
 
@@ -629,6 +648,26 @@
   document.addEventListener('loadeddata', onMediaEvent, true);
   document.addEventListener('volumechange', function () { setTimeout(onMediaEvent, 0); }, true);
 
+  // ---- end of the current video (Instagram loops it): reported each time it wraps; the app decides ----
+  document.addEventListener('timeupdate', function (e) {
+    try {
+      var v = e.target;
+      if (!(v instanceof HTMLVideoElement)) return;
+      var t = v.currentTime, d = v.duration, src = v.currentSrc;
+      // Instagram recycles <video> elements: a new source or duration starts a fresh track.
+      var last = v.__instatvSrc === src && v.__instatvDur === d ? (v.__instatvLast || 0) : 0;
+      v.__instatvLast = t;
+      v.__instatvSrc = src;
+      v.__instatvDur = d;
+      if (!(d > 1) || v.paused || last < d - 1.2 || t > 0.8) return;
+      if (v !== currentVideo()) return;
+      post('ended', { at: Math.round(d) });
+    } catch (err) {}
+  }, true);
+  document.addEventListener('ended', function (e) {
+    try { if (e.target === currentVideo()) post('ended', { at: 0 }); } catch (err) {}
+  }, true);
+
   function guard(fn) {
     return function () {
       try { return fn.apply(null, arguments); } catch (e) { return false; }
@@ -645,6 +684,11 @@
     likeComment: guard(likeComment),
     collections: guard(collections),
     playlist: guard(playlist),
-    username: guard(function () { return myUsername() || ''; })
+    username: guard(function () { return myUsername() || ''; }),
+    /** 'liked' | 'unliked' | '' for the current reel. */
+    likeState: guard(function () {
+      var el = inCurrentReel(SEL.like);
+      return el ? (el.matches(SEL.liked) ? 'liked' : 'unliked') : '';
+    })
   };
 })();

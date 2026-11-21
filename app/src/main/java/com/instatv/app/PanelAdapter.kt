@@ -27,6 +27,7 @@ class PanelAdapter(private val onClick: (Row) -> Unit = {}) :
         val thumb: String? = null,
         val media: String? = null,
         val card: Boolean = false,
+        val subtle: Boolean = false,   // e.g. the caption above the comments: dimmer, italic
     )
 
     class Holder(view: View) : RecyclerView.ViewHolder(view) {
@@ -71,7 +72,8 @@ class PanelAdapter(private val onClick: (Row) -> Unit = {}) :
             tv.text = sb
         }
         root.isFocusable = !row.header
-        root.alpha = if (row.header) 0.6f else 1f
+        root.alpha = if (row.header) 0.6f else if (row.subtle) 0.75f else 1f
+        tv.setTypeface(null, if (row.subtle) Typeface.ITALIC else Typeface.NORMAL)
         tv.textSize = when {
             row.card -> 22f
             row.header || row.body != null -> 16f

@@ -58,6 +58,7 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
     private var lastHomeRedirect = 0L
     private lateinit var ambient: AmbientController
     private var hintHide: Runnable? = null
+    private var lastAdvance = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -81,7 +82,10 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
             layoutManager = LinearLayoutManager(this@MainActivity)
             adapter = commentsAdapter
         }
-        btnLike.setOnClickListener { bridge.act("like") }
+        btnLike.setOnClickListener {
+            bridge.act("like")
+            web.postDelayed({ refreshLikeButton() }, 900)
+        }
         findViewById<View>(R.id.btnSave).setOnClickListener { bridge.act("save") }
         findViewById<View>(R.id.btnSaveTo).setOnClickListener { bridge.act("saveToCollection") }
 
@@ -180,7 +184,7 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
         // The user's saved page uses the wide (desktop) layout: only that one lists collections by name.
         val js = "(function(){var N=" + org.json.JSONObject.quote(g.viewportContent()) + ",W=" +
             org.json.JSONObject.quote(g.viewportContent(ColumnGeometry.WIDE_CSS_WIDTH)) + ";" +
-            "var R=new RegExp('^/[A-Za-z0-9._]{1,30}/saved/?$');" +
+            "var R=new RegExp('^/[A-Za-z0-9._]{1,30}/saved(/|$)');" +
             "function fix(){var C=R.test(location.pathname)?W:N;" +
             "var ms=document.querySelectorAll('meta[name=viewport]');" +
             "if(!ms.length){var h=document.head||document.documentElement;if(!h)return;" +
@@ -217,7 +221,10 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
         if (isTextEntry()) {
             // Typing into a page field (pointer mode): keys go to the page; Back leaves the field.
             if (event.keyCode != KeyEvent.KEYCODE_BACK) return super.dispatchKeyEvent(event)
-            if (event.action == KeyEvent.ACTION_UP) leaveTextEntry()
+            if (event.action == KeyEvent.ACTION_UP) {
+                leaveTextEntry()
+                if (UrlPolicy.isSearchPage(web.url)) leaveSearch()
+            }
             return true
         }
         val code = event.keyCode
@@ -291,7 +298,9 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
                 textEntryLeft = false
                 pointer.click()
             }
-            Action.TOGGLE_POINTER -> setPointer(!state.pointer)
+            Action.TOGGLE_POINTER ->
+                if (key == Key.BACK && state.pointer && UrlPolicy.isSearchPage(web.url)) leaveSearch()
+                else setPointer(!state.pointer)
             Action.PAGE_BACK -> pageBack()
         }
     }
@@ -301,7 +310,15 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
      * does not scroll), so a real swipe is sent to the WebView. Elsewhere the page layer scrolls.
      */
     private fun stepReel(next: Boolean) {
+        lastAdvance = SystemClock.uptimeMillis()
         if (UrlPolicy.isReelsFeed(web.url)) pointer.swipe(up = next) else bridge.act(if (next) "next" else "prev")
+    }
+
+    /** Back from Search: leave pointer mode (drops the keyboard) and return to the Reels feed. */
+    private fun leaveSearch() {
+        setPointer(false)
+        stopPlaylist()
+        web.loadUrl(START_URL)
     }
 
     private fun isTextEntry(): Boolean =
@@ -369,8 +386,16 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
         commentsAdapter.submit(emptyList())
         commentsEmpty.visibility = View.VISIBLE
         btnLike.requestFocus()
+        refreshLikeButton()
         bridge.act("openComments")
         bridge.requestComments()
+    }
+
+    /** Like / Liked on the panel button, from the current reel's own control. */
+    private fun refreshLikeButton() {
+        bridge.likeState { liked ->
+            (btnLike as TextView).setText(if (liked == true) R.string.btn_liked else R.string.btn_like)
+        }
     }
 
     private fun openMenu() {
@@ -543,9 +568,14 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
         if (state.panel != Panel.COMMENTS) return
         commentsAdapter.submit(
             items.mapIndexed { i, c ->
-                val heart = if (c.liked) "\u2665" else "\u2661"
-                val title = (c.user.ifEmpty { " " }) + "   " + heart + (if (c.likes.isNotEmpty()) " " + c.likes else "")
-                PanelAdapter.Row(title, c.text, key = COMMENT_KEY + i, media = c.media)
+                if (!c.likeable) {
+                    // The caption: shown first and distinct, never likeable from here.
+                    PanelAdapter.Row(c.user.ifEmpty { " " } + "  \u00b7  " + getString(R.string.caption), c.text, media = c.media, subtle = true)
+                } else {
+                    val heart = if (c.liked) "\u2665" else "\u2661"
+                    val title = (c.user.ifEmpty { " " }) + "   " + heart + (if (c.likes.isNotEmpty()) " " + c.likes else "")
+                    PanelAdapter.Row(title, c.text, key = COMMENT_KEY + i, media = c.media)
+                }
             },
         )
         commentsEmpty.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
@@ -554,6 +584,19 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
     override fun onCollections(items: List<PageBridge.Collection>) = Unit   // read by BackgroundPage only
 
     override fun onPlaylist(urls: List<String>) = Unit                       // read by BackgroundPage only
+
+    /**
+     * Auto-advance: the page reports each time the current video wraps around. Only when nothing
+     * is open and the user is not pointing; otherwise the reel just loops. Playlists stop at the end.
+     */
+    override fun onVideoEnded() {
+        if (state.panel != Panel.NONE || state.pointer || !UrlPolicy.isVideoPage(web.url)) return
+        val now = SystemClock.uptimeMillis()
+        if (now - lastAdvance < MIN_ADVANCE_GAP_MS) return
+        lastAdvance = now
+        val p = playlist
+        if (p != null) p.next()?.let { web.loadUrl(it) } else if (!playlistLoading) stepReel(next = true)
+    }
 
     // ---- BackgroundPage.Listener (main thread) ----
 
@@ -627,6 +670,7 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
         const val COMMENT_KEY = "comment:"
         const val AUTO_FETCH_DELAY_MS = 4000L
         const val STALE_MS = 5 * 60_000L
+        const val MIN_ADVANCE_GAP_MS = 2500L
         const val PREF_COLLECTIONS = "collections"
         const val HINT_MS = 4000L
         val USERNAME = Regex("^[A-Za-z0-9._]{1,30}$")
