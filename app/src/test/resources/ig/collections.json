@@ -1,0 +1,79 @@
+{
+ "data": {
+  "viewer": {
+   "collections_unified_with_auto_collections": {
+    "edges": [
+     {
+      "node": {
+       "__typename": "IGAllMediaAutoCollection",
+       "__isXDTSavedCollectionItem": "IGAllMediaAutoCollection",
+       "collection_id": "ALL_MEDIA_AUTO_COLLECTION",
+       "collection_name": "All Posts",
+       "cover_audio_list": [],
+       "cover_media": null,
+       "cover_media_list": [
+        {
+         "image_versions2": {
+          "candidates": [
+           {
+            "url": "https://scontent.cdninstagram.com/v/redacted_57.jpg?efg=x"
+           },
+           {
+            "url": "https://scontent.cdninstagram.com/v/redacted_58.jpg?efg=x"
+           }
+          ]
+         },
+         "id": "1000000475140_1000000483059"
+        },
+        {
+         "image_versions2": {
+          "candidates": [
+           {
+            "url": "https://scontent.cdninstagram.com/v/redacted_59.jpg?efg=x"
+           },
+           {
+            "url": "https://scontent.cdninstagram.com/v/redacted_60.jpg?efg=x"
+           }
+          ]
+         },
+         "id": "1000000490978_1000000498897"
+        }
+       ],
+       "collection_media_count": 59
+      },
+      "cursor": "CURSOR_6816"
+     },
+     {
+      "node": {
+       "__typename": "MediaCollection",
+       "__isXDTSavedCollectionItem": "MediaCollection",
+       "collection_id": "1000000514735",
+       "collection_name": "Collection 654",
+       "cover_audio_list": [],
+       "cover_media": {
+        "image_versions2": {
+         "candidates": [
+          {
+           "url": "https://scontent.cdninstagram.com/v/redacted_61.jpg?efg=x"
+          },
+          {
+           "url": "https://scontent.cdninstagram.com/v/redacted_62.jpg?efg=x"
+          }
+         ]
+        },
+        "id": "1000000530573_1000000538492"
+       },
+       "collection_media_count": 45,
+       "id": "1000000514735"
+      },
+      "cursor": "CURSOR_6411"
+     }
+    ],
+    "page_info": {
+     "end_cursor": "CURSOR_6411",
+     "has_next_page": false
+    }
+   }
+  }
+ }
+}

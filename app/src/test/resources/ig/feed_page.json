@@ -1,0 +1,627 @@
+{
+ "data": {
+  "xdt_api__v1__clips__home__connection_v2": {
+   "edges": [
+    {
+     "node": {
+      "media": {
+       "__typename": "XDTMediaDict",
+       "id": "1000000007919_1000000015838",
+       "code": "C000023757x",
+       "pk": "1000000007919",
+       "user": {
+        "id": "1000000015838",
+        "is_ai_user": null,
+        "aigm_account_label_info": {
+         "is_enabled": false,
+         "attribution_label_text": null,
+         "is_auto_detected": false,
+         "is_manually_enabled": false
+        },
+        "pk": "1000000015838",
+        "username": "user_1",
+        "profile_pic_url": "https://scontent.cdninstagram.com/v/redacted_1.jpg?efg=x",
+        "is_unpublished": false,
+        "full_name": "Person 2",
+        "is_verified": false,
+        "friendship_status": {
+         "following": true,
+         "is_feed_favorite": false
+        },
+        "is_private": false,
+        "show_account_transparency_details": true,
+        "__typename": "XDTUserDict",
+        "is_embeds_disabled": false
+       },
+       "ai_label_info": null,
+       "original_height": 590,
+       "original_width": 1280,
+       "media_type": 2,
+       "ai_interactive_embodiment_attachment_style_info": null,
+       "is_shared_from_basel": null,
+       "collab_follow_button_info": null,
+       "is_fb_only": null,
+       "is_internal_only": null,
+       "creative_config": null,
+       "is_paid_partnership": false,
+       "location": null,
+       "clips_attribution_info": null,
+       "product_type": "clips",
+       "wearable_attribution_info": null,
+       "horizon_attribution_info": null,
+       "linked_media_playlist_data": null,
+       "longform_clip_metadata": null,
+       "caption": {
+        "has_translation": null,
+        "pk": "1000000031676",
+        "text": "sample text 1"
+       },
+       "media_overlay_info": null,
+       "link_text": null,
+       "link": null,
+       "comments_disabled": null,
+       "like_count": 58,
+       "like_and_view_counts_disabled": false,
+       "owner_id": {
+        "pk": "1000000015838",
+        "id": "1000000015838"
+       },
+       "enable_media_notes_production": true,
+       "has_liked": false,
+       "fb_like_count": null,
+       "view_count": null,
+       "crosspost_metadata": {
+        "is_feedback_aggregated": null,
+        "is_feed_feedback_aggregated": null
+       },
+       "comment_count": 24,
+       "taken_at": 1000000039595,
+       "commenting_disabled_for_viewer": null,
+       "fb_comment_count": null,
+       "saved_collection_ids": null,
+       "has_viewer_saved": null,
+       "image_versions2": {
+        "candidates": [
+         {
+          "height": 2347,
+          "url": "https://scontent.cdninstagram.com/v/redacted_2.jpg?efg=x",
+          "width": 1320
+         },
+         {
+          "height": 1920,
+          "url": "https://scontent.cdninstagram.com/v/redacted_3.jpg?efg=x",
+          "width": 1080
+         },
+         {
+          "height": 1280,
+          "url": "https://scontent.cdninstagram.com/v/redacted_4.jpg?efg=x",
+          "width": 720
+         }
+        ],
+        "additional_candidates": {
+         "first_frame": {
+          "url": "https://scontent.cdninstagram.com/v/redacted_5.jpg?efg=x"
+         }
+        }
+       },
+       "can_viewer_reshare": true,
+       "sharing_friction_info": {
+        "should_have_sharing_friction": false,
+        "bloks_app_url": null
+       },
+       "reshare_count": 21,
+       "share_count_disabled": false,
+       "media_repost_count": 1,
+       "audience": null,
+       "is_dash_eligible": 1,
+       "number_of_qualities": 2,
+       "video_dash_manifest": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:schemaLocation=\"urn:mpeg:dash:schema:mpd:2011 DASH-MPD.xsd\" profiles=\"urn:mpeg:dash:profile:isoff-on-demand:2011\" minBufferTime=\"PT2S\" type=\"static\" mediaPresentationDuration=\"PT62.400002S\" FBManifestTimestamp=\"1\" ><Period id=\"0\" duration=\"PT62.400002S\"><AdaptationSet id=\"0\" contentType=\"video\" subsegmentAlignment=\"true\" par=\"13:6\" FBUnifiedUploadResolutionMos=\"360:74.6\"><SupplementalProperty schemeIdUri=\"urn:mpeg:mpegB:cicp:TransferCharacteristics\" value=\"1\"/><Representation id=\"1000000047514v\" bandwidth=\"1467606\" codecs=\"avc1.64001f\" mimeType=\"video/mp4\" sar=\"1:1\" FBEncodingTag=\"dash_baseline_1_v1\" FBContentLength=\"11447334\" FBPlaybackResolutionMos=\"0:100,296:94.1,394:89.5,592:78.3,886:72.3,1080:69\" FBPlaybackResolutionMosConfidenceLevel=\"high\" FBPlaybackResolutionCsvqm=\"0:100,296:97.9,394:96.3,592:92.2,886:86.9,1080:83.8\" FBAbrPolicyTags=\"\" width=\"1280\" height=\"590\" frameRate=\"15360/512\" FBQualityClass=\"hd\" FBQualityLabel=\"720p\"><BaseURL>https://scontent.cdninstagram.com/v/redacted_6.mp4?efg=eyJ2ZW5jb2RlX3RhZyI6InJlZGFjdGVkIn0=</BaseURL><SegmentBase indexRange=\"892-1079\" timescale=\"15360\" FBMinimumPrefetchRange=\"1080-22290\" FBPartialPrefetchDuration=\"2500\" FBPartialPrefetchRange=\"1080-407049\" FBFirstSegmentRange=\"1080-779333\" FBFirstSegmentDuration=\"5000\" FBSecondSegmentRange=\"779334-1487789\" FBPrefetchSegmentRange=\"1080-779333\" FBPrefetchSegmentDuration=\"5000\"><Initialization range=\"0-891\"/></SegmentBase></Representation><Representation id=\"1000000055433v\" bandwidth=\"382581\" codecs=\"avc1.4d001e\" mimeType=\"video/mp4\" sar=\"1:1\" FBEncodingTag=\"dash_baseline_3_v1\" FBContentLength=\"2984138\" FBPlaybackResolutionMos=\"0:100,296:66.8,394:60.6,592:50.9,886:40.4,1080:35.3\" FBPlaybackResolutionMosConfidenceLevel=\"high\" FBPlaybackResolutionCsvqm=\"0:100,296:81.7,394:75.9,592:65.7,886:54.5,1080:48.7\" FBAbrPolicyTags=\"\" width=\"640\" height=\"296\" frameRate=\"15360/512\" FBQualityClass=\"sd\" FBQualityLabel=\"360p\"><BaseURL>https://scontent.cdninstagram.com/v/redacted_7.mp4?efg=eyJ2ZW5jb2RlX3RhZyI6InJlZGFjdGVkIn0=</BaseURL><SegmentBase indexRange=\"887-1074\" timescale=\"15360\" FBMinimumPrefetchRange=\"1075-9248\" FBPartialPrefetchDuration=\"2500\" FBPartialPrefetchRange=\"1075-99614\" FBFirstSegmentRange=\"1075-187590\" FBFirstSegmentDuration=\"5000\" FBSecondSegmentRange=\"187591-355467\" FBPrefetchSegmentRange=\"1075-187590\" FBPrefetchSegmentDuration=\"5000\"><Initialization range=\"0-886\"/></SegmentBase></Representation></AdaptationSet><AdaptationSet id=\"1\" contentType=\"audio\" subsegmentStartsWithSAP=\"1\" subsegmentAlignment=\"true\"><Representation id=\"1000000063352a\" bandwidth=\"82960\" codecs=\"mp4a.40.5\" mimeType=\"audio/mp4\" FBAvgBitrate=\"82960\" audioSamplingRate=\"44100\" FBEncodingTag=\"dash_ln_heaac_vbr3_audio\" FBContentLength=\"648225\" FBPaqMos=\"88.06\" FBAbrPolicyTags=\"\"><AudioChannelConfiguration schemeIdUri=\"urn:mpeg:dash:23003:3:audio_channel_configuration:2011\" value=\"2\"/><BaseURL>https://scontent.cdninstagram.com/v/redacted_8.mp4?efg=eyJ2ZW5jb2RlX3RhZyI6InJlZGFjdGVkIn0=</BaseURL><SegmentBase indexRange=\"824-1239\" timescale=\"44100\" FBMinimumPrefetchRange=\"1240-1583\" FBPartialPrefetchDuration=\"2500\" FBPartialPrefetchRange=\"1240-26443\" FBFirstSegmentRange=\"1240-22016\" FBFirstSegmentDuration=\"2021\" FBSecondSegmentRange=\"22017-44028\" FBPrefetchSegmentRange=\"1240-44028\" FBPrefetchSegmentDuration=\"4017\"><Initialization range=\"0-823\"/></SegmentBase></Representation></AdaptationSet></Period></MPD>\n",
+       "video_versions": [
+        {
+         "type": 101,
+         "url": "https://scontent.cdninstagram.com/v/redacted_9.mp4?efg=eyJ2ZW5jb2RlX3RhZyI6InJlZGFjdGVkIn0=",
+         "width": 1280,
+         "height": 590
+        },
+        {
+         "type": 102,
+         "url": "https://scontent.cdninstagram.com/v/redacted_10.mp4?efg=eyJ2ZW5jb2RlX3RhZyI6InJlZGFjdGVkIn0=",
+         "width": 1280,
+         "height": 590
+        },
+        {
+         "type": 103,
+         "url": "https://scontent.cdninstagram.com/v/redacted_11.mp4?efg=eyJ2ZW5jb2RlX3RhZyI6InJlZGFjdGVkIn0=",
+         "width": 1280,
+         "height": 590
+        }
+       ],
+       "has_audio": true,
+       "invited_coauthor_producers": [],
+       "carousel_media_count": null,
+       "preview": null,
+       "ig_media_sharing_disabled": false,
+       "feed_demotion_control": null,
+       "feed_recs_demotion_control": null,
+       "is_active_trial": false,
+       "is_in_profile_grid": false,
+       "is_short_drama": false,
+       "profile_grid_control_enabled": false,
+       "visibility": null,
+       "view_state_item_type": 128,
+       "brs_severity": 80
+      },
+      "__typename": "XDTClipsItemDict"
+     },
+     "cursor": "CURSOR_1271"
+    },
+    {
+     "node": {
+      "media": {
+       "__typename": "XDTMediaDict",
+       "id": "1000000079190_1000000087109",
+       "code": "C000095028x",
+       "pk": "1000000079190",
+       "user": {
+        "id": "1000000087109",
+        "is_ai_user": null,
+        "aigm_account_label_info": {
+         "is_enabled": false,
+         "attribution_label_text": null,
+         "is_auto_detected": false,
+         "is_manually_enabled": false
+        },
+        "pk": "1000000087109",
+        "username": "user_3",
+        "profile_pic_url": "https://scontent.cdninstagram.com/v/redacted_12.jpg?efg=x",
+        "is_unpublished": false,
+        "full_name": "Person 4",
+        "is_verified": true,
+        "friendship_status": {
+         "following": false,
+         "is_feed_favorite": false
+        },
+        "is_private": false,
+        "show_account_transparency_details": true,
+        "__typename": "XDTUserDict",
+        "is_embeds_disabled": false
+       },
+       "ai_label_info": null,
+       "original_height": 718,
+       "original_width": 1276,
+       "media_type": 2,
+       "ai_interactive_embodiment_attachment_style_info": null,
+       "is_shared_from_basel": null,
+       "collab_follow_button_info": null,
+       "is_fb_only": null,
+       "is_internal_only": null,
+       "creative_config": null,
+       "is_paid_partnership": false,
+       "location": null,
+       "clips_attribution_info": null,
+       "product_type": "clips",
+       "wearable_attribution_info": null,
+       "horizon_attribution_info": null,
+       "linked_media_playlist_data": null,
+       "longform_clip_metadata": null,
+       "caption": {
+        "has_translation": null,
+        "pk": "1000000102947",
+        "text": "sample text 2"
+       },
+       "media_overlay_info": null,
+       "link_text": null,
+       "link": null,
+       "comments_disabled": null,
+       "like_count": 2920,
+       "like_and_view_counts_disabled": false,
+       "owner_id": {
+        "pk": "1000000087109",
+        "id": "1000000087109"
+       },
+       "enable_media_notes_production": true,
+       "has_liked": false,
+       "fb_like_count": null,
+       "view_count": null,
+       "crosspost_metadata": {
+        "is_feedback_aggregated": null,
+        "is_feed_feedback_aggregated": null
+       },
+       "comment_count": 45,
+       "taken_at": 1000000110866,
+       "commenting_disabled_for_viewer": null,
+       "fb_comment_count": null,
+       "saved_collection_ids": null,
+       "has_viewer_saved": null,
+       "image_versions2": {
+        "candidates": [
+         {
+          "height": 2160,
+          "url": "https://scontent.cdninstagram.com/v/redacted_13.jpg?efg=x",
+          "width": 1217
+         },
+         {
+          "height": 1917,
+          "url": "https://scontent.cdninstagram.com/v/redacted_14.jpg?efg=x",
+          "width": 1080
+         },
+         {
+          "height": 1278,
+          "url": "https://scontent.cdninstagram.com/v/redacted_15.jpg?efg=x",
+          "width": 720
+         }
+        ],
+        "additional_candidates": {
+         "first_frame": {
+          "url": "https://scontent.cdninstagram.com/v/redacted_16.jpg?efg=x"
+         }
+        }
+       },
+       "can_viewer_reshare": true,
+       "sharing_friction_info": {
+        "should_have_sharing_friction": false,
+        "bloks_app_url": null
+       },
+       "reshare_count": 198,
+       "share_count_disabled": false,
+       "media_repost_count": 102,
+       "audience": null,
+       "is_dash_eligible": 1,
+       "number_of_qualities": 2,
+       "video_dash_manifest": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:schemaLocation=\"urn:mpeg:dash:schema:mpd:2011 DASH-MPD.xsd\" profiles=\"urn:mpeg:dash:profile:isoff-on-demand:2011\" minBufferTime=\"PT2S\" type=\"static\" mediaPresentationDuration=\"PT14.5S\" FBManifestTimestamp=\"1\" ><Period id=\"0\" duration=\"PT14.5S\"><AdaptationSet id=\"0\" contentType=\"video\" subsegmentAlignment=\"true\" par=\"16:9\" FBUnifiedUploadResolutionMos=\"360:80.2\"><SupplementalProperty schemeIdUri=\"urn:mpeg:mpegB:cicp:TransferCharacteristics\" value=\"1\"/><Representation id=\"1000000118785v\" bandwidth=\"2443113\" codecs=\"avc1.64001f\" mimeType=\"video/mp4\" sar=\"1:1\" FBEncodingTag=\"dash_baseline_1_v1\" FBContentLength=\"4428144\" FBPlaybackResolutionMos=\"0:100,360:95.9,480:93.9,720:86.3,1080:77.1\" FBPlaybackResolutionMosConfidenceLevel=\"high\" FBPlaybackResolutionCsvqm=\"0:100,360:98.79,480:97.8,720:95.4,1080:91.4\" FBAbrPolicyTags=\"\" width=\"1276\" height=\"718\" frameRate=\"12288/512\" FBQualityClass=\"hd\" FBQualityLabel=\"720p\"><BaseURL>https://scontent.cdninstagram.com/v/redacted_17.mp4?efg=eyJ2ZW5jb2RlX3RhZyI6InJlZGFjdGVkIn0=</BaseURL><SegmentBase indexRange=\"893-960\" timescale=\"12288\" FBMinimumPrefetchRange=\"961-31452\" FBPartialPrefetchDuration=\"2500\" FBPartialPrefetchRange=\"961-1164257\" FBFirstSegmentRange=\"961-2197580\" FBFirstSegmentDuration=\"5000\" FBSecondSegmentRange=\"2197581-3405838\" FBPrefetchSegmentRange=\"961-2197580\" FBPrefetchSegmentDuration=\"5000\"><Initialization range=\"0-892\"/></SegmentBase></Representation><Representation id=\"1000000126704v\" bandwidth=\"615891\" codecs=\"avc1.4d001e\" mimeType=\"video/mp4\" sar=\"1:1\" FBEncodingTag=\"dash_baseline_3_v1\" FBContentLength=\"1116304\" FBPlaybackResolutionMos=\"0:100,360:70.9,480:64.9,720:55.1,1080:44.2\" FBPlaybackResolutionMosConfidenceLevel=\"high\" FBPlaybackResolutionCsvqm=\"0:100,360:85.6,480:80.1,720:70.2,1080:59\" FBAbrPolicyTags=\"\" width=\"636\" height=\"358\" frameRate=\"12288/512\" FBQualityClass=\"sd\" FBQualityLabel=\"360p\"><BaseURL>https://scontent.cdninstagram.com/v/redacted_18.mp4?efg=eyJ2ZW5jb2RlX3RhZyI6InJlZGFjdGVkIn0=</BaseURL><SegmentBase indexRange=\"888-955\" timescale=\"12288\" FBMinimumPrefetchRange=\"956-10043\" FBPartialPrefetchDuration=\"2500\" FBPartialPrefetchRange=\"956-306217\" FBFirstSegmentRange=\"956-569329\" FBFirstSegmentDuration=\"5000\" FBSecondSegmentRange=\"569330-874096\" FBPrefetchSegmentRange=\"956-569329\" FBPrefetchSegmentDuration=\"5000\"><Initialization range=\"0-887\"/></SegmentBase></Representation></AdaptationSet><AdaptationSet id=\"1\" contentType=\"audio\" subsegmentStartsWithSAP=\"1\" subsegmentAlignment=\"true\"><Representation id=\"1000000134623a\" bandwidth=\"61975\" codecs=\"mp4a.40.5\" mimeType=\"audio/mp4\" FBAvgBitrate=\"61975\" audioSamplingRate=\"44100\" FBEncodingTag=\"dash_ln_heaac_vbr3_audio\" FBContentLength=\"112826\" FBPaqMos=\"90.56\" FBAbrPolicyTags=\"\"><AudioChannelConfiguration schemeIdUri=\"urn:mpeg:dash:23003:3:audio_channel_configuration:2011\" value=\"2\"/><BaseURL>https://scontent.cdninstagram.com/v/redacted_19.mp4?efg=eyJ2ZW5jb2RlX3RhZyI6InJlZGFjdGVkIn0=</BaseURL><SegmentBase indexRange=\"824-951\" timescale=\"44100\" FBMinimumPrefetchRange=\"952-1295\" FBPartialPrefetchDuration=\"2500\" FBPartialPrefetchRange=\"952-19164\" FBFirstSegmentRange=\"952-16386\" FBFirstSegmentDuration=\"2021\" FBSecondSegmentRange=\"16387-30182\" FBPrefetchSegmentRange=\"952-30182\" FBPrefetchSegmentDuration=\"4017\"><Initialization range=\"0-823\"/></SegmentBase></Representation></AdaptationSet></Period></MPD>\n",
+       "video_versions": [
+        {
+         "type": 101,
+         "url": "https://scontent.cdninstagram.com/v/redacted_20.mp4?efg=eyJ2ZW5jb2RlX3RhZyI6InJlZGFjdGVkIn0=",
+         "width": 1276,
+         "height": 718
+        },
+        {
+         "type": 102,
+         "url": "https://scontent.cdninstagram.com/v/redacted_21.mp4?efg=eyJ2ZW5jb2RlX3RhZyI6InJlZGFjdGVkIn0=",
+         "width": 1276,
+         "height": 718
+        },
+        {
+         "type": 103,
+         "url": "https://scontent.cdninstagram.com/v/redacted_22.mp4?efg=eyJ2ZW5jb2RlX3RhZyI6InJlZGFjdGVkIn0=",
+         "width": 1276,
+         "height": 718
+        }
+       ],
+       "has_audio": true,
+       "invited_coauthor_producers": [],
+       "carousel_media_count": null,
+       "preview": null,
+       "ig_media_sharing_disabled": false,
+       "feed_demotion_control": null,
+       "feed_recs_demotion_control": null,
+       "is_active_trial": true,
+       "is_in_profile_grid": false,
+       "is_short_drama": false,
+       "profile_grid_control_enabled": false,
+       "visibility": null,
+       "view_state_item_type": 128,
+       "brs_severity": 70
+      },
+      "__typename": "XDTClipsItemDict"
+     },
+     "cursor": "CURSOR_1271"
+    },
+    {
+     "node": {
+      "media": {
+       "__typename": "XDTMediaDict",
+       "id": "1000000142542_1000000150461",
+       "code": "C000158380x",
+       "pk": "1000000142542",
+       "user": {
+        "id": "1000000150461",
+        "is_ai_user": null,
+        "aigm_account_label_info": {
+         "is_enabled": false,
+         "attribution_label_text": null,
+         "is_auto_detected": false,
+         "is_manually_enabled": false
+        },
+        "pk": "1000000150461",
+        "username": "user_5",
+        "profile_pic_url": "https://scontent.cdninstagram.com/v/redacted_23.jpg?efg=x",
+        "is_unpublished": false,
+        "full_name": "Person 6",
+        "is_verified": false,
+        "friendship_status": {
+         "following": false,
+         "is_feed_favorite": false
+        },
+        "is_private": false,
+        "show_account_transparency_details": true,
+        "__typename": "XDTUserDict",
+        "is_embeds_disabled": false
+       },
+       "ai_label_info": null,
+       "original_height": 360,
+       "original_width": 616,
+       "media_type": 2,
+       "ai_interactive_embodiment_attachment_style_info": null,
+       "is_shared_from_basel": null,
+       "collab_follow_button_info": null,
+       "is_fb_only": null,
+       "is_internal_only": null,
+       "creative_config": null,
+       "is_paid_partnership": false,
+       "location": null,
+       "clips_attribution_info": null,
+       "product_type": "clips",
+       "wearable_attribution_info": null,
+       "horizon_attribution_info": null,
+       "linked_media_playlist_data": null,
+       "longform_clip_metadata": null,
+       "caption": {
+        "has_translation": null,
+        "pk": "1000000166299",
+        "text": "sample text 3"
+       },
+       "media_overlay_info": null,
+       "link_text": null,
+       "link": null,
+       "comments_disabled": null,
+       "like_count": 4441,
+       "like_and_view_counts_disabled": false,
+       "owner_id": {
+        "pk": "1000000150461",
+        "id": "1000000150461"
+       },
+       "enable_media_notes_production": true,
+       "has_liked": false,
+       "fb_like_count": null,
+       "view_count": null,
+       "crosspost_metadata": {
+        "is_feedback_aggregated": null,
+        "is_feed_feedback_aggregated": null
+       },
+       "comment_count": 64,
+       "taken_at": 1000000174218,
+       "commenting_disabled_for_viewer": null,
+       "fb_comment_count": null,
+       "saved_collection_ids": null,
+       "has_viewer_saved": null,
+       "image_versions2": {
+        "candidates": [
+         {
+          "height": 372,
+          "url": "https://scontent.cdninstagram.com/v/redacted_24.jpg?efg=x",
+          "width": 640
+         },
+         {
+          "height": 279,
+          "url": "https://scontent.cdninstagram.com/v/redacted_25.jpg?efg=x",
+          "width": 480
+         },
+         {
+          "height": 186,
+          "url": "https://scontent.cdninstagram.com/v/redacted_26.jpg?efg=x",
+          "width": 320
+         }
+        ],
+        "additional_candidates": {
+         "first_frame": {
+          "url": "https://scontent.cdninstagram.com/v/redacted_27.jpg?efg=x"
+         }
+        }
+       },
+       "can_viewer_reshare": true,
+       "sharing_friction_info": {
+        "should_have_sharing_friction": false,
+        "bloks_app_url": null
+       },
+       "reshare_count": 291,
+       "share_count_disabled": false,
+       "media_repost_count": 175,
+       "audience": null,
+       "is_dash_eligible": 1,
+       "number_of_qualities": 1,
+       "video_dash_manifest": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:schemaLocation=\"urn:mpeg:dash:schema:mpd:2011 DASH-MPD.xsd\" profiles=\"urn:mpeg:dash:profile:isoff-on-demand:2011\" minBufferTime=\"PT2S\" type=\"static\" mediaPresentationDuration=\"PT62.947845S\" FBManifestTimestamp=\"1\" ><Period id=\"0\" duration=\"PT62.947845S\"><AdaptationSet id=\"0\" contentType=\"video\" subsegmentAlignment=\"true\" par=\"12:7\" FBUnifiedUploadResolutionMos=\"360:73.1\"><SupplementalProperty schemeIdUri=\"urn:mpeg:mpegB:cicp:TransferCharacteristics\" value=\"1\"/><Representation id=\"1000000182137v\" bandwidth=\"258434\" codecs=\"avc1.4d001e\" mimeType=\"video/mp4\" sar=\"540:539\" FBEncodingTag=\"dash_baseline_3_v1\" FBContentLength=\"2033021\" FBPlaybackResolutionMos=\"0:100,360:69.8,420:66,480:66,720:66,1080:66\" FBPlaybackResolutionMosConfidenceLevel=\"high\" FBPlaybackResolutionCsvqm=\"0:100,360:84.5,420:81,480:81,720:81,1080:81\" FBAbrPolicyTags=\"\" width=\"616\" height=\"360\" frameRate=\"15360/512\" FBQualityClass=\"sd\" FBQualityLabel=\"360p\"><BaseURL>https://scontent.cdninstagram.com/v/redacted_28.mp4?efg=eyJ2ZW5jb2RlX3RhZyI6InJlZGFjdGVkIn0=</BaseURL><SegmentBase indexRange=\"909-1096\" timescale=\"15360\" FBMinimumPrefetchRange=\"1097-15507\" FBPartialPrefetchDuration=\"2500\" FBPartialPrefetchRange=\"1097-99584\" FBFirstSegmentRange=\"1097-171091\" FBFirstSegmentDuration=\"5000\" FBSecondSegmentRange=\"171092-316458\" FBPrefetchSegmentRange=\"1097-171091\" FBPrefetchSegmentDuration=\"5000\"><Initialization range=\"0-908\"/></SegmentBase></Representation></AdaptationSet><AdaptationSet id=\"1\" contentType=\"audio\" subsegmentStartsWithSAP=\"1\" subsegmentAlignment=\"true\"><Representation id=\"1000000190056a\" bandwidth=\"62683\" codecs=\"mp4a.40.5\" mimeType=\"audio/mp4\" FBAvgBitrate=\"62683\" audioSamplingRate=\"44100\" FBEncodingTag=\"dash_ln_heaac_vbr3_audio\" FBContentLength=\"494457\" FBPaqMos=\"91.82\" FBAbrPolicyTags=\"\"><AudioChannelConfiguration schemeIdUri=\"urn:mpeg:dash:23003:3:audio_channel_configuration:2011\" value=\"2\"/><BaseURL>https://scontent.cdninstagram.com/v/redacted_29.mp4?efg=eyJ2ZW5jb2RlX3RhZyI6InJlZGFjdGVkIn0=</BaseURL><SegmentBase indexRange=\"824-1239\" timescale=\"44100\" FBMinimumPrefetchRange=\"1240-1583\" FBPartialPrefetchDuration=\"2500\" FBPartialPrefetchRange=\"1240-22388\" FBFirstSegmentRange=\"1240-19075\" FBFirstSegmentDuration=\"2021\" FBSecondSegmentRange=\"19076-36355\" FBPrefetchSegmentRange=\"1240-36355\" FBPrefetchSegmentDuration=\"4017\"><Initialization range=\"0-823\"/></SegmentBase></Representation></AdaptationSet></Period></MPD>\n",
+       "video_versions": [
+        {
+         "type": 101,
+         "url": "https://scontent.cdninstagram.com/v/redacted_30.mp4?efg=eyJ2ZW5jb2RlX3RhZyI6InJlZGFjdGVkIn0=",
+         "width": 616,
+         "height": 360
+        },
+        {
+         "type": 102,
+         "url": "https://scontent.cdninstagram.com/v/redacted_31.mp4?efg=eyJ2ZW5jb2RlX3RhZyI6InJlZGFjdGVkIn0=",
+         "width": 616,
+         "height": 360
+        },
+        {
+         "type": 103,
+         "url": "https://scontent.cdninstagram.com/v/redacted_32.mp4?efg=eyJ2ZW5jb2RlX3RhZyI6InJlZGFjdGVkIn0=",
+         "width": 616,
+         "height": 360
+        }
+       ],
+       "has_audio": true,
+       "invited_coauthor_producers": [],
+       "carousel_media_count": null,
+       "preview": null,
+       "ig_media_sharing_disabled": false,
+       "feed_demotion_control": null,
+       "feed_recs_demotion_control": null,
+       "is_active_trial": false,
+       "is_in_profile_grid": false,
+       "is_short_drama": false,
+       "profile_grid_control_enabled": false,
+       "visibility": null,
+       "view_state_item_type": 128,
+       "brs_severity": 70
+      },
+      "__typename": "XDTClipsItemDict"
+     },
+     "cursor": "CURSOR_1271"
+    },
+    {
+     "node": {
+      "media": {
+       "__typename": "XDTMediaDict",
+       "id": "1000000197975_1000000205894",
+       "code": "C000213813x",
+       "pk": "1000000197975",
+       "user": {
+        "id": "1000000205894",
+        "is_ai_user": null,
+        "aigm_account_label_info": {
+         "is_enabled": false,
+         "attribution_label_text": null,
+         "is_auto_detected": false,
+         "is_manually_enabled": false
+        },
+        "pk": "1000000205894",
+        "username": "user_7",
+        "profile_pic_url": "https://scontent.cdninstagram.com/v/redacted_33.jpg?efg=x",
+        "is_unpublished": false,
+        "full_name": "Person 8",
+        "is_verified": true,
+        "friendship_status": {
+         "following": true,
+         "is_feed_favorite": false
+        },
+        "is_private": false,
+        "show_account_transparency_details": true,
+        "__typename": "XDTUserDict",
+        "is_embeds_disabled": false
+       },
+       "ai_label_info": null,
+       "original_height": 1280,
+       "original_width": 720,
+       "media_type": 2,
+       "ai_interactive_embodiment_attachment_style_info": null,
+       "is_shared_from_basel": null,
+       "collab_follow_button_info": null,
+       "is_fb_only": null,
+       "is_internal_only": null,
+       "creative_config": null,
+       "is_paid_partnership": false,
+       "location": null,
+       "clips_attribution_info": null,
+       "product_type": "clips",
+       "wearable_attribution_info": null,
+       "horizon_attribution_info": null,
+       "linked_media_playlist_data": null,
+       "longform_clip_metadata": null,
+       "caption": {
+        "has_translation": null,
+        "pk": "1000000221732",
+        "text": "sample text 4 ✨"
+       },
+       "media_overlay_info": null,
+       "link_text": null,
+       "link": null,
+       "comments_disabled": null,
+       "like_count": 1937,
+       "like_and_view_counts_disabled": false,
+       "owner_id": {
+        "pk": "1000000205894",
+        "id": "1000000205894"
+       },
+       "enable_media_notes_production": true,
+       "has_liked": false,
+       "fb_like_count": 55,
+       "view_count": null,
+       "crosspost_metadata": {
+        "is_feedback_aggregated": true,
+        "is_feed_feedback_aggregated": null
+       },
+       "comment_count": 190,
+       "taken_at": 1000000229651,
+       "commenting_disabled_for_viewer": null,
+       "fb_comment_count": 5,
+       "saved_collection_ids": null,
+       "has_viewer_saved": null,
+       "image_versions2": {
+        "candidates": [
+         {
+          "height": 1280,
+          "url": "https://scontent.cdninstagram.com/v/redacted_34.jpg?efg=x",
+          "width": 720
+         },
+         {
+          "height": 1138,
+          "url": "https://scontent.cdninstagram.com/v/redacted_35.jpg?efg=x",
+          "width": 640
+         },
+         {
+          "height": 853,
+          "url": "https://scontent.cdninstagram.com/v/redacted_36.jpg?efg=x",
+          "width": 480
+         }
+        ],
+        "additional_candidates": {
+         "first_frame": {
+          "url": "https://scontent.cdninstagram.com/v/redacted_37.jpg?efg=x"
+         }
+        }
+       },
+       "can_viewer_reshare": true,
+       "sharing_friction_info": {
+        "should_have_sharing_friction": false,
+        "bloks_app_url": null
+       },
+       "reshare_count": 0,
+       "share_count_disabled": false,
+       "media_repost_count": 59,
+       "audience": null,
+       "is_dash_eligible": 1,
+       "number_of_qualities": 2,
+       "video_dash_manifest": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:schemaLocation=\"urn:mpeg:dash:schema:mpd:2011 DASH-MPD.xsd\" profiles=\"urn:mpeg:dash:profile:isoff-on-demand:2011\" minBufferTime=\"PT2S\" type=\"static\" mediaPresentationDuration=\"PT142.699997S\" FBManifestTimestamp=\"1\" ><Period id=\"0\" duration=\"PT142.699997S\"><AdaptationSet id=\"0\" contentType=\"video\" subsegmentAlignment=\"true\" par=\"9:16\" FBUnifiedUploadResolutionMos=\"360:79.8\"><SupplementalProperty schemeIdUri=\"urn:mpeg:mpegB:cicp:TransferCharacteristics\" value=\"1\"/><Representation id=\"1000000237570v\" bandwidth=\"381883\" codecs=\"avc1.64001f\" mimeType=\"video/mp4\" sar=\"1:1\" FBEncodingTag=\"dash_baseline_1_v1\" FBContentLength=\"6811849\" FBPlaybackResolutionMos=\"0:100,360:90.1,480:87.2,720:81.9\" FBPlaybackResolutionMosConfidenceLevel=\"high\" FBPlaybackResolutionCsvqm=\"0:100,360:96.5,480:95.6,720:93.9\" FBAbrPolicyTags=\"\" width=\"720\" height=\"1280\" frameRate=\"15360/512\" FBQualityClass=\"hd\" FBQualityLabel=\"720p\"><BaseURL>https://scontent.cdninstagram.com/v/redacted_38.mp4?efg=eyJ2ZW5jb2RlX3RhZyI6InJlZGFjdGVkIn0=</BaseURL><SegmentBase indexRange=\"892-1271\" timescale=\"15360\" FBMinimumPrefetchRange=\"1272-69769\" FBPartialPrefetchDuration=\"2500\" FBPartialPrefetchRange=\"1272-160947\" FBFirstSegmentRange=\"1272-261260\" FBFirstSegmentDuration=\"5000\" FBSecondSegmentRange=\"261261-485994\" FBPrefetchSegmentRange=\"1272-261260\" FBPrefetchSegmentDuration=\"5000\"><Initialization range=\"0-891\"/></SegmentBase></Representation><Representation id=\"1000000245489v\" bandwidth=\"96614\" codecs=\"avc1.4d001e\" mimeType=\"video/mp4\" sar=\"1:1\" FBEncodingTag=\"dash_baseline_3_v1\" FBContentLength=\"1723360\" FBPlaybackResolutionMos=\"0:100,360:72.9,480:66,720:56.6\" FBPlaybackResolutionMosConfidenceLevel=\"high\" FBPlaybackResolutionCsvqm=\"0:100,360:87.5,480:81,720:71.8\" FBAbrPolicyTags=\"\" width=\"360\" height=\"640\" frameRate=\"15360/512\" FBQualityClass=\"sd\" FBQualityLabel=\"360p\"><BaseURL>https://scontent.cdninstagram.com/v/redacted_39.mp4?efg=eyJ2ZW5jb2RlX3RhZyI6InJlZGFjdGVkIn0=</BaseURL><SegmentBase indexRange=\"887-1266\" timescale=\"15360\" FBMinimumPrefetchRange=\"1267-22126\" FBPartialPrefetchDuration=\"2500\" FBPartialPrefetchRange=\"1267-37111\" FBFirstSegmentRange=\"1267-59778\" FBFirstSegmentDuration=\"5000\" FBSecondSegmentRange=\"59779-117691\" FBPrefetchSegmentRange=\"1267-59778\" FBPrefetchSegmentDuration=\"5000\"><Initialization range=\"0-886\"/></SegmentBase></Representation></AdaptationSet><AdaptationSet id=\"1\" contentType=\"audio\" subsegmentStartsWithSAP=\"1\" subsegmentAlignment=\"true\"><Representation id=\"1000000253408a\" bandwidth=\"72918\" codecs=\"mp4a.40.5\" mimeType=\"audio/mp4\" FBAvgBitrate=\"72918\" audioSamplingRate=\"44100\" FBEncodingTag=\"dash_ln_heaac_vbr3_audio\" FBContentLength=\"1302254\" FBPaqMos=\"74.93\" FBAbrPolicyTags=\"\"><AudioChannelConfiguration schemeIdUri=\"urn:mpeg:dash:23003:3:audio_channel_configuration:2011\" value=\"2\"/><BaseURL>https://scontent.cdninstagram.com/v/redacted_40.mp4?efg=eyJ2ZW5jb2RlX3RhZyI6InJlZGFjdGVkIn0=</BaseURL><SegmentBase indexRange=\"824-1719\" timescale=\"44100\" FBMinimumPrefetchRange=\"1720-2063\" FBPartialPrefetchDuration=\"2500\" FBPartialPrefetchRange=\"1720-24097\" FBFirstSegmentRange=\"1720-20614\" FBFirstSegmentDuration=\"2021\" FBSecondSegmentRange=\"20615-39042\" FBPrefetchSegmentRange=\"1720-39042\" FBPrefetchSegmentDuration=\"4017\"><Initialization range=\"0-823\"/></SegmentBase></Representation></AdaptationSet></Period></MPD>\n",
+       "video_versions": [
+        {
+         "type": 101,
+         "url": "https://scontent.cdninstagram.com/v/redacted_41.mp4?efg=eyJ2ZW5jb2RlX3RhZyI6InJlZGFjdGVkIn0=",
+         "width": 720,
+         "height": 1280
+        },
+        {
+         "type": 102,
+         "url": "https://scontent.cdninstagram.com/v/redacted_42.mp4?efg=eyJ2ZW5jb2RlX3RhZyI6InJlZGFjdGVkIn0=",
+         "width": 720,
+         "height": 1280
+        },
+        {
+         "type": 103,
+         "url": "https://scontent.cdninstagram.com/v/redacted_43.mp4?efg=eyJ2ZW5jb2RlX3RhZyI6InJlZGFjdGVkIn0=",
+         "width": 720,
+         "height": 1280
+        }
+       ],
+       "has_audio": true,
+       "invited_coauthor_producers": [],
+       "carousel_media_count": null,
+       "preview": null,
+       "ig_media_sharing_disabled": false,
+       "feed_demotion_control": null,
+       "feed_recs_demotion_control": null,
+       "is_active_trial": false,
+       "is_in_profile_grid": false,
+       "is_short_drama": false,
+       "profile_grid_control_enabled": false,
+       "visibility": null,
+       "view_state_item_type": 128,
+       "brs_severity": 70
+      },
+      "__typename": "XDTClipsItemDict"
+     },
+     "cursor": "CURSOR_1271"
+    }
+   ],
+   "gating": null,
+   "page_info": {
+    "end_cursor": "CURSOR_1327",
+    "has_next_page": true,
+    "has_previous_page": false,
+    "start_cursor": null
+   }
+  }
+ }
+}
