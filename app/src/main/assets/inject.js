@@ -8,6 +8,11 @@
   // ---- Every Instagram-specific selector / text pattern lives here. ----
   var SEL = {
     like: 'svg[aria-label="Like"], svg[aria-label="Unlike"]',
+    liked: 'svg[aria-label="Unlike"]',
+    commentMedia: 'img, video',
+    avatarAlt: /profile picture/i,
+    mediaUrl: /^https:\/\/([a-z0-9-]+\.)*(cdninstagram\.com|fbcdn\.net|fbsbx\.com|giphy\.com)\//i,
+    likeCount: /([\d.,]+\s*[KkMm]?)\s+likes?\b/,
     save: 'svg[aria-label="Save"], svg[aria-label="Remove"]',
     saved: 'svg[aria-label="Remove"]',
     comment: 'svg[aria-label="Comment"]',
@@ -35,7 +40,8 @@
     username: /^[A-Za-z0-9._]{1,30}$/,
     commentsPath: /\/comments\/?$/,
     savedPath: /^\/[A-Za-z0-9._]{1,30}\/saved\/?$/,
-    collectionHref: /^\/[A-Za-z0-9._]{1,30}\/saved\/(all-posts|[^/]+\/\d+)\/?$/,
+    postPath: /^(?:\/[A-Za-z0-9._]{1,30})?\/(p|reel)\/([A-Za-z0-9_-]+)\/?$/,
+    collectionHref:/^\/[A-Za-z0-9._]{1,30}\/saved\/(all-posts|[^/]+\/\d+)\/?$/,
     reservedPaths: /^\/(explore|reels|reel|p|accounts|direct|stories|about|legal|developer|web|challenge)\//
   };
 
@@ -43,8 +49,8 @@
     var p = location.pathname;
     if (/^\/(accounts\/(login|signup|emailsignup|onetap)|challenge)/.test(p)) return 'login';
     if (SEL.commentsPath.test(p)) return 'comments';
-    if (/^\/(reels?)\//.test(p)) return 'reel';
-    if (/^\/p\//.test(p)) return 'post';
+    if (/^\/reels\//.test(p)) return 'reel';          // the vertical reels feed
+    if (/^\/(reel|p)\//.test(p)) return 'post';       // a single reel / post page
     if (SEL.savedPath.test(p)) return 'saved';
     return 'other';
   }
@@ -169,6 +175,15 @@
     return true;
   }
 
+  /** Single reel / post page: the first video is shown full screen (inject.css). */
+  function tagMainVideo() {
+    var v = document.querySelector('main video') || document.querySelector('video');
+    if (v && !v.hasAttribute('data-instatv-main')) {
+      all('video[data-instatv-main]').forEach(function (o) { o.removeAttribute('data-instatv-main'); });
+      v.setAttribute('data-instatv-main', '1');
+    }
+  }
+
   // ---- sound: the current video plays unmuted, every other one stays muted (pause is never touched) ----
   function keepAudio() {
     var t = pageType();
@@ -284,16 +299,42 @@
     return true;
   }
 
+  /** Smallest ancestor of a comment's author link that holds exactly one per-comment like control. */
+  function commentContainer(a, root) {
+    var e = a;
+    for (var up = 0; up < 12 && e && e !== root; up++) {
+      e = e.parentElement;
+      if (!e || e === root) break;
+      var n = all(SEL.like, e).length;
+      if (n === 1) return e;
+      if (n > 1) return null;
+    }
+    return null;
+  }
+
+  /** First comment image (GIF / sticker / photo) in a container: https on Instagram / Facebook / Giphy CDNs. */
+  function commentMedia(box) {
+    var m = all(SEL.commentMedia, box).filter(function (el) {
+      if (SEL.avatarAlt.test(el.getAttribute('alt') || '')) return false;
+      var r = el.getBoundingClientRect();
+      return r.width >= 48 && SEL.mediaUrl.test(el.currentSrc || el.src || '');
+    })[0];
+    return m ? (m.currentSrc || m.src) : '';
+  }
+
+  var commentEls = [];   // containers of the last scraped comments, same order as the posted list
+
   function scrapeComments() {
     var root = commentsRoot();
     if (!root) return [];
-    var out = [], seen = {};
+    var out = [], seen = {}, els = [];
     all(SEL.userLink, root).forEach(function (a) {
       if (out.length >= 50) return;
       var m = SEL.usernameHref.exec(a.getAttribute('href') || '');
       if (!m || SEL.reservedPaths.test(m[0])) return;
       var user = text(a);
       if (!SEL.username.test(user)) return;
+      var container = commentContainer(a, root);
       // The comment text: the longest non-noise text span near the username link.
       var box = a, body = '';
       for (var up = 0; up < 5 && box && box !== root && !body; up++) {
@@ -306,13 +347,36 @@
           body = t;
         });
       }
-      if (!body) return;
-      var key = user + '\n' + body;
+      var media = container ? commentMedia(container) : '';
+      if (!body && !media) return;
+      var key = user + '\n' + body + '\n' + media;
       if (seen[key]) return;
       seen[key] = true;
-      out.push({ user: user, text: body.slice(0, 2000) });
+      var likeEl = container ? all(SEL.like, container)[0] : null;
+      var count = container ? SEL.likeCount.exec(text(container)) : null;
+      els.push(container);
+      out.push({
+        user: user,
+        text: body.slice(0, 2000),
+        media: media,
+        liked: !!(likeEl && likeEl.matches(SEL.liked)),
+        likes: count ? count[1] : ''
+      });
     });
+    commentEls = els;
     return out;
+  }
+
+  /** Clicks the like control of comment [i] of the last scrape; dryRun only returns its container text. */
+  function likeComment(i, dryRun) {
+    var c = commentEls[i];
+    if (!c || !c.isConnected) return false;
+    var el = all(SEL.like, c)[0];
+    if (!el) return false;
+    if (dryRun) return text(c).slice(0, 200);
+    click(el);
+    setTimeout(function () { postComments(true); }, 700);
+    return true;
   }
 
   function stopComments() {
@@ -349,9 +413,22 @@
   }
 
   // ---- collections ----
+  function coverOf(a) {
+    var img = a && a.querySelector('img');
+    var src = img ? (img.currentSrc || img.src || '') : '';
+    return SEL.mediaUrl.test(src) ? src : '';
+  }
+
+  /** "All saved posts" (the saved root itself, when it shows posts) first, then named collections. */
   function scrapeCollections(doc, user) {
     var out = [], seen = {};
     var base = '/' + user + '/saved/';
+    var firstPost = all(SEL.postLink, doc)[0];
+    if (firstPost) {
+      var root = location.origin + base;
+      seen[root] = true;
+      out.push({ name: 'All saved posts', url: root, cover: coverOf(firstPost) });
+    }
     all(SEL.savedLink, doc).forEach(function (a) {
       if (out.length >= 100) return;
       var href = a.getAttribute('href') || '';
@@ -365,22 +442,23 @@
       var url = new URL(href, location.origin).href;
       if (!name || seen[url]) return;
       seen[url] = true;
-      out.push({ name: name.slice(0, 100), url: url });
+      out.push({ name: name.slice(0, 100), url: url, cover: coverOf(a) });
     });
     return out;
   }
 
-  /** Only on the user's own saved page (shown in the wide layout, see MainActivity); waits until the list is stable. */
+  /** Only on the user's own saved page (wide layout, see MainActivity); waits until the list is stable. */
   function collections() {
     if (!SEL.savedPath.test(location.pathname)) return false;
     var user = location.pathname.split('/')[1];
-    var started = Date.now(), lastCount = -1, stable = 0;
+    var started = Date.now(), last = '', stable = 0;
     var timer = setInterval(function () {
       try {
         var items = scrapeCollections(document, user);
-        stable = items.length > 0 && items.length === lastCount ? stable + 1 : 0;
-        lastCount = items.length;
-        if (stable >= 3 || Date.now() - started > 10000) { clearInterval(timer); post('collections', items); }
+        var key = JSON.stringify(items);
+        stable = items.length > 0 && key === last ? stable + 1 : 0;
+        last = key;
+        if (stable >= 3 || Date.now() - started > 12000) { clearInterval(timer); post('collections', items); }
       } catch (e) { clearInterval(timer); post('collections', []); }
     }, 500);
     return true;
@@ -393,8 +471,10 @@
       if (a.closest('nav, [role="navigation"]')) return;
       var u;
       try { u = new URL(a.getAttribute('href') || '', location.origin); } catch (e) { return; }
-      if (u.origin !== location.origin || !/^\/(p|reel)\/[^/]+\/?/.test(u.pathname)) return;
-      var url = u.origin + u.pathname;
+      // Grid links are /p/<code>/ or /<owner>/reel/<code>/; normalised to /p|reel/<code>/.
+      var pm = u.origin === location.origin ? SEL.postPath.exec(u.pathname) : null;
+      if (!pm) return;
+      var url = u.origin + '/' + pm[1] + '/' + pm[2] + '/';
       if (seen[url]) return;
       seen[url] = true;
       out.push(url);
@@ -524,14 +604,23 @@
   // Hide "Open in app"-style buttons (CSS cannot match text).
   function tagBanners() {
     all(SEL.appBanner).forEach(function (b) {
-      if (!b.hasAttribute('data-instatv-hide') && SEL.appBannerText.test(text(b))) b.setAttribute('data-instatv-hide', '1');
+      if (b.hasAttribute('data-instatv-hide') || !SEL.appBannerText.test(text(b))) return;
+      b.setAttribute('data-instatv-hide', '1');
+      // Also hide the fixed bar around it (e.g. "Use the app" with a Close button), if small.
+      for (var e = b.parentElement, up = 0; e && e !== document.body && up < 5; e = e.parentElement, up++) {
+        if (getComputedStyle(e).position !== 'fixed') continue;
+        if (e.getBoundingClientRect().height < 120 && !e.querySelector(SEL.composer)) e.setAttribute('data-instatv-hide', '1');
+        break;
+      }
     });
   }
   setInterval(function () {
     try {
       markPage();
       tagBanners();
-      if (pageType() === 'reel') tagScroller();
+      var t = pageType();
+      if (t === 'reel') tagScroller();
+      if (t === 'post') tagMainVideo();
       keepAudio();
     } catch (e) {}
   }, 400);
@@ -553,6 +642,7 @@
       return f ? f() === true : false;
     }),
     comments: guard(comments),
+    likeComment: guard(likeComment),
     collections: guard(collections),
     playlist: guard(playlist),
     username: guard(function () { return myUsername() || ''; })

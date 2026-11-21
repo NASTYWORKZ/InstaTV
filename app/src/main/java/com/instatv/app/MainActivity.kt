@@ -4,6 +4,7 @@ import android.content.pm.ApplicationInfo
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
@@ -24,7 +25,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 
 /** Wiring only: keys -> KeyRouter -> Action -> bridge / panels / pointer. */
-class MainActivity : AppCompatActivity(), PageBridge.Listener {
+class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Listener {
 
     private lateinit var web: WebView
     private lateinit var bridge: PageBridge
@@ -38,12 +39,15 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener {
     private lateinit var imm: InputMethodManager
 
     private val menuAdapter = PanelAdapter(::onMenuRow)
-    private val commentsAdapter = PanelAdapter()
+    private val commentsAdapter = PanelAdapter(::onCommentRow)
 
     private var state = UiState()
     private var playlist: Playlist? = null
-    private var collectionPending = false     // a collection page is loading; ask for its links when it finishes
-    private var playlistRequested = false     // accept exactly one onPlaylist reply
+    private lateinit var background: BackgroundPage
+    private enum class Load { IDLE, LOADING, LOADED, FAILED }
+    private var collectionsState = Load.IDLE
+    private var collectionsAt = 0L            // uptime of the last successful load
+    private var playlistLoading = false       // a collection's items are being read in the background
     private var collections: List<PageBridge.Collection>? = null   // null = never loaded
 
     private var okDown = false
@@ -53,7 +57,6 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener {
     private var column: ColumnGeometry? = null
     private var lastHomeRedirect = 0L
     private lateinit var ambient: AmbientController
-    private var collectionsLoading = false    // the WebView is on the saved page only to read collection names
     private var hintHide: Runnable? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -84,9 +87,10 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener {
 
         setupWebView()
         bridge = PageBridge(web, this)
+        background = BackgroundPage(this, findViewById(R.id.webHost), column!!, { applySettings(it) }, this)
         pointer = PointerController(findViewById(R.id.cursor), web) { column }
         ambient = AmbientController(this, findViewById(R.id.ambientLeft), findViewById(R.id.ambientRight), { column }) {
-            UrlPolicy.isVideoPage(web.url) && !collectionsLoading
+            UrlPolicy.isVideoPage(web.url)
         }
         collections = loadCachedCollections()
         setState(UiState())
@@ -94,8 +98,9 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener {
         web.loadUrl(START_URL)
     }
 
-    private fun setupWebView() {
-        web.settings.apply {
+    /** Settings shared by the main and the background WebView. */
+    private fun applySettings(w: WebView) {
+        w.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
             mediaPlaybackRequiresUserGesture = false
@@ -108,7 +113,11 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener {
             loadWithOverviewMode = false
             setSupportZoom(false)
         }
-        column?.let { installViewport(it) }
+        column?.let { installViewport(w, it) }
+    }
+
+    private fun setupWebView() {
+        applySettings(web)
         CookieManager.getInstance().apply {
             setAcceptCookie(true)
             setAcceptThirdPartyCookies(web, true)
@@ -126,11 +135,8 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener {
             override fun onPageFinished(view: WebView, url: String?) {
                 if (redirectHomeToReels(url)) return
                 if (isInstagramPage(url)) bridge.inject()
-                if (collectionsLoading && UrlPolicy.isSavedRoot(url)) bridge.requestCollections()
-                if (collectionPending) {
-                    collectionPending = false
-                    playlistRequested = true
-                    bridge.requestPlaylist()
+                if (UrlPolicy.isReelsFeed(url) && collectionsState == Load.IDLE) {
+                    web.postDelayed({ fetchCollections() }, AUTO_FETCH_DELAY_MS)
                 }
             }
 
@@ -169,7 +175,7 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener {
     }
 
     /** Keeps <meta name=viewport> at the column's phone layout from document start on. */
-    private fun installViewport(g: ColumnGeometry) {
+    private fun installViewport(w: WebView, g: ColumnGeometry) {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
         // The user's saved page uses the wide (desktop) layout: only that one lists collections by name.
         val js = "(function(){var N=" + org.json.JSONObject.quote(g.viewportContent()) + ",W=" +
@@ -185,7 +191,7 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener {
             "document.addEventListener('DOMContentLoaded',function(){fix();o.disconnect();" +
             "o.observe(document.head,{childList:true,subtree:true,attributes:true,attributeFilter:['content']});});" +
             "})();"
-        WebViewCompat.addDocumentStartJavaScript(web, js, setOf("https://www.instagram.com"))
+        WebViewCompat.addDocumentStartJavaScript(w, js, setOf("https://www.instagram.com"))
     }
 
     /** The home feed ("/", e.g. right after login) is replaced by Reels; rate-limited so it can never loop. */
@@ -360,6 +366,10 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener {
     private fun openMenu() {
         slideIn(menuPanel, fromRight = false)
         setState(state.copy(panel = Panel.MENU))
+        val stale = SystemClock.uptimeMillis() - collectionsAt > STALE_MS
+        if (collectionsState == Load.FAILED || collectionsState == Load.IDLE ||
+            (collectionsState == Load.LOADED && (collections.isNullOrEmpty() || stale))
+        ) fetchCollections()
         renderMenu()
         menuList.scrollToPosition(0)
         menuList.post { menuList.getChildAt(0)?.requestFocus() }
@@ -402,23 +412,23 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener {
     }
 
     /**
-     * Collection names are only listed on the user's saved page in the wide layout, so the WebView
-     * goes there briefly, reads them (onCollections), caches them and returns to Reels.
+     * Reads the user's collections in the hidden background WebView (the main column keeps playing).
+     * Called automatically once Reels is up, and again from the menu when empty, failed or stale.
      */
-    private fun requestCollections() {
+    private fun fetchCollections(attempt: Int = 0) {
+        if (collectionsState == Load.LOADING || background.busy) return
         val js = "(function(){try{return window.InstaTV?InstaTV.username():''}catch(e){return ''}})()"
         web.evaluateJavascript(js) { r ->
             val user = r?.trim('"') ?: ""
-            if (!USERNAME.matches(user)) {
-                onActionFailed("collections")
+            if (USERNAME.matches(user)) {
+                collectionsState = Load.LOADING
+                background.loadCollections(user)
+            } else if (attempt < 3) {
+                web.postDelayed({ fetchCollections(attempt + 1) }, 3000)   // page not ready yet
             } else {
-                stopPlaylist()
-                closePanel()
-                collectionsLoading = true
-                showToast(getString(R.string.toast_loading_collections))
-                web.loadUrl("https://www.instagram.com/" + user + "/saved/")
-                web.postDelayed({ if (collectionsLoading) onActionFailed("collections") }, COLLECTIONS_TIMEOUT_MS)
+                collectionsState = Load.FAILED
             }
+            if (state.panel == Panel.MENU) renderMenu()
         }
     }
 
@@ -429,14 +439,19 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener {
             PanelAdapter.Row(getString(R.string.menu_collections), header = true),
         )
         val c = collections
-        when {
-            collectionsLoading -> rows.add(PanelAdapter.Row(getString(R.string.menu_loading), header = true))
-            c == null -> rows.add(PanelAdapter.Row(getString(R.string.menu_not_loaded), header = true))
-            c.isEmpty() -> rows.add(PanelAdapter.Row(getString(R.string.menu_no_collections), header = true))
-            else -> c.forEach { rows.add(PanelAdapter.Row(it.name, key = it.url)) }
+        if (!c.isNullOrEmpty()) {
+            c.forEach { rows.add(PanelAdapter.Row(it.name, key = it.url, thumb = it.cover, card = true)) }
         }
-        val refresh = if (c.isNullOrEmpty()) R.string.menu_load_collections else R.string.menu_refresh
-        rows.add(PanelAdapter.Row(getString(refresh), key = ROW_REFRESH))
+        when {
+            collectionsState == Load.LOADING && c.isNullOrEmpty() ->
+                rows.add(PanelAdapter.Row(getString(R.string.menu_loading_collections), header = true))
+            collectionsState == Load.FAILED && c.isNullOrEmpty() -> {
+                rows.add(PanelAdapter.Row(getString(R.string.menu_collections_failed), header = true))
+                rows.add(PanelAdapter.Row(getString(R.string.menu_retry), key = ROW_RETRY))
+            }
+            c.isNullOrEmpty() ->
+                rows.add(PanelAdapter.Row(getString(R.string.menu_loading_collections), header = true))
+        }
         menuAdapter.submit(rows)
     }
 
@@ -473,25 +488,36 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener {
                 bridge.act("goSearch")
                 setPointer(true)
             }
-            ROW_REFRESH -> requestCollections()
+            ROW_RETRY -> {
+                collectionsState = Load.IDLE
+                fetchCollections()
+                renderMenu()
+            }
             null -> Unit
             else -> if (UrlPolicy.isInstagramContentUrl(key)) {
                 stopPlaylist()
                 closePanel()
-                collectionPending = true
-                web.loadUrl(key)
+                if (collectionsState == Load.LOADING) collectionsState = Load.IDLE   // one background job at a time
+                playlistLoading = true
+                showToast(getString(R.string.toast_opening, row.title))
+                background.loadPlaylist(key)
             }
         }
     }
 
+    /** OK on a comment likes / unlikes it through Instagram's own control. */
+    private fun onCommentRow(row: PanelAdapter.Row) {
+        val i = row.key?.removePrefix(COMMENT_KEY)?.toIntOrNull() ?: return
+        bridge.likeComment(i)
+    }
+
     private fun stopPlaylist() {
         playlist = null
-        collectionPending = false
-        playlistRequested = false
+        playlistLoading = false
     }
 
     private fun pageBack() {
-        if (playlist != null || collectionPending) {
+        if (playlist != null || playlistLoading) {
             stopPlaylist()
             web.loadUrl(START_URL)
         } else if (web.canGoBack()) {
@@ -506,41 +532,55 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener {
     override fun onComments(items: List<PageBridge.Comment>) {
         if (state.panel != Panel.COMMENTS) return
         commentsAdapter.submit(
-            items.map { if (it.user.isEmpty()) PanelAdapter.Row(it.text) else PanelAdapter.Row(it.user, it.text) },
+            items.mapIndexed { i, c ->
+                val heart = if (c.liked) "\u2665" else "\u2661"
+                val title = (c.user.ifEmpty { " " }) + "   " + heart + (if (c.likes.isNotEmpty()) " " + c.likes else "")
+                PanelAdapter.Row(title, c.text, key = COMMENT_KEY + i, media = c.media)
+            },
         )
         commentsEmpty.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
     }
 
-    override fun onCollections(items: List<PageBridge.Collection>) {
-        if (!collectionsLoading) return
-        collectionsLoading = false
+    override fun onCollections(items: List<PageBridge.Collection>) = Unit   // read by BackgroundPage only
+
+    override fun onPlaylist(urls: List<String>) = Unit                       // read by BackgroundPage only
+
+    // ---- BackgroundPage.Listener (main thread) ----
+
+    override fun onBackgroundCollections(items: List<PageBridge.Collection>) {
         collections = items
-        if (items.isNotEmpty()) saveCollections(items)
-        web.loadUrl(START_URL)
-        openMenu()
+        collectionsState = Load.LOADED
+        collectionsAt = SystemClock.uptimeMillis()
+        saveCollections(items)
+        if (state.panel == Panel.MENU) renderMenu()
     }
 
-    override fun onPlaylist(urls: List<String>) {
-        if (!playlistRequested) return
-        playlistRequested = false
-        if (urls.isEmpty()) {
-            onActionFailed("playlist")
-            return
-        }
+    override fun onBackgroundPlaylist(urls: List<String>) {
+        if (!playlistLoading) return
+        playlistLoading = false
         val p = Playlist(urls)
         playlist = p
         p.current?.let { web.loadUrl(it) }
     }
 
+    override fun onBackgroundFailed(job: String) {
+        when (job) {
+            "collections" -> {
+                collectionsState = Load.FAILED
+                if (state.panel == Panel.MENU) renderMenu()
+            }
+            "playlist" -> if (playlistLoading) {
+                playlistLoading = false
+                onActionFailed("playlist")
+            }
+        }
+    }
+
     override fun onActionFailed(name: String) {
         when (name) {
-            "playlist" -> playlistRequested = false
             "collections" -> {
-                val wasLoading = collectionsLoading
-                collectionsLoading = false
-                if (collections == null) collections = loadCachedCollections() ?: emptyList()
-                if (wasLoading) web.loadUrl(START_URL)
-                renderMenu()
+                collectionsState = Load.FAILED
+                if (state.panel == Panel.MENU) renderMenu()
             }
         }
         showToast(getString(R.string.toast_not_found, PageBridge.label(name)))
@@ -562,6 +602,7 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener {
     }
 
     override fun onDestroy() {
+        background.destroy()
         web.destroy()
         super.onDestroy()
     }
@@ -572,10 +613,12 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener {
             "(KHTML, like Gecko) Chrome/157.0.0.0 Mobile Safari/537.36"
         const val ROW_REELS = "row:reels"
         const val ROW_SEARCH = "row:search"
-        const val ROW_REFRESH = "row:refresh"
+        const val ROW_RETRY = "row:retry"
+        const val COMMENT_KEY = "comment:"
+        const val AUTO_FETCH_DELAY_MS = 4000L
+        const val STALE_MS = 5 * 60_000L
         const val PREF_COLLECTIONS = "collections"
         const val HINT_MS = 4000L
-        const val COLLECTIONS_TIMEOUT_MS = 25_000L
         val USERNAME = Regex("^[A-Za-z0-9._]{1,30}$")
 
         val KEYS = mapOf(

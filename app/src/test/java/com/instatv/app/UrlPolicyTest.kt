@@ -73,4 +73,17 @@ class UrlPolicyTest {
         assertFalse(UrlPolicy.isReelsFeed("https://www.instagram.com/reel/abc/"))
         assertFalse(UrlPolicy.isReelsFeed("https://www.instagram.com/p/abc/"))
     }
+
+    @Test fun mediaUrls() {
+        assertTrue(UrlPolicy.isMediaUrl("https://instagram.fbne12-1.fna.fbcdn.net/v/t51/a.jpg?x=1"))
+        assertTrue(UrlPolicy.isMediaUrl("https://cdn.fbsbx.com/v/t59/a.gif"))
+        assertTrue(UrlPolicy.isMediaUrl("https://media.giphy.com/media/x/giphy.gif"))
+        assertTrue(UrlPolicy.isMediaUrl("https://scontent.cdninstagram.com/a.webp"))
+        assertFalse(UrlPolicy.isMediaUrl("http://cdn.fbsbx.com/a.gif"))
+        assertFalse(UrlPolicy.isMediaUrl("https://evilfbcdn.net/a.gif"))
+        assertFalse(UrlPolicy.isMediaUrl("https://fbcdn.net.evil.com/a.gif"))
+        assertFalse(UrlPolicy.isMediaUrl("https://user@cdn.fbsbx.com/a.gif"))
+        assertFalse(UrlPolicy.isMediaUrl("data:image/gif;base64,AAA"))
+        assertFalse(UrlPolicy.isMediaUrl(null))
+    }
 }

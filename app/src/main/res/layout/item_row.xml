@@ -1,13 +1,50 @@
 <?xml version="1.0" encoding="utf-8"?>
-<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+<!-- One panel row: optional cover thumbnail (collection cards), text, optional media (comment GIF). -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_marginVertical="2dp"
+    android:layout_marginVertical="3dp"
     android:background="@drawable/row_bg"
     android:focusable="true"
     android:gravity="center_vertical"
     android:minHeight="56dp"
+    android:orientation="horizontal"
     android:paddingHorizontal="16dp"
-    android:paddingVertical="10dp"
-    android:textColor="@android:color/white"
-    android:textSize="20sp" />
+    android:paddingVertical="10dp">
+
+    <ImageView
+        android:id="@+id/thumb"
+        android:layout_width="96dp"
+        android:layout_height="128dp"
+        android:layout_marginEnd="16dp"
+        android:background="#33FFFFFF"
+        android:contentDescription="@null"
+        android:scaleType="centerCrop"
+        android:visibility="gone" />
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/text"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textColor="@android:color/white"
+            android:textSize="20sp" />
+
+        <ImageView
+            android:id="@+id/media"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:adjustViewBounds="true"
+            android:contentDescription="@null"
+            android:maxHeight="220dp"
+            android:maxWidth="360dp"
+            android:scaleType="fitStart"
+            android:visibility="gone" />
+    </LinearLayout>
+</LinearLayout>

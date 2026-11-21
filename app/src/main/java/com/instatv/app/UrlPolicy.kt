@@ -43,6 +43,22 @@ object UrlPolicy {
     /** The user's own saved page root, https://www.instagram.com/<user>/saved/ (lists collections). */
     fun isSavedRoot(url: String?): Boolean = path(url)?.let { SAVED_ROOT.matches(it) } ?: false
 
+    /** Images shown natively (comment GIFs, collection covers): https on Instagram / Facebook / Giphy CDNs. */
+    fun isMediaUrl(url: String?): Boolean {
+        if (url.isNullOrEmpty() || url.length > 4096) return false
+        return try {
+            val u = URI(url)
+            val h = u.host?.lowercase() ?: return false
+            u.scheme.equals("https", ignoreCase = true) && u.rawUserInfo == null &&
+                (u.port == -1 || u.port == 443) &&
+                MEDIA_HOSTS.any { h == it || h.endsWith(".$it") }
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    private val MEDIA_HOSTS = listOf("cdninstagram.com", "fbcdn.net", "fbsbx.com", "giphy.com")
+
     /** The Reels feed (https://www.instagram.com/reels/ or /reels/<id>/). */
     fun isReelsFeed(url: String?): Boolean = path(url)?.startsWith("/reels/") ?: false
 

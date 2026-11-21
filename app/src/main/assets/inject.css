@@ -40,9 +40,24 @@ html[data-instatv-page="reel"] [data-instatv-scroller] > div {
   height: 100% !important;
 }
 
+/* Single reel / post page (playlists): its video fills the column, above the page's own header. */
+html[data-instatv-page="post"] video[data-instatv-main] {
+  position: fixed !important;
+  left: 0 !important;
+  top: 0 !important;
+  width: 100vw !important;
+  height: 100vh !important;
+  max-width: none !important;
+  max-height: none !important;
+  object-fit: contain !important;
+  background: #000 !important;
+  z-index: 2147483646 !important;
+}
+
 /* The site's own action column / overlay on reels: the native panel replaces it.
    Kept in layout (opacity, not display) so inject.js can still find and click the controls. */
-html[data-instatv-page="reel"] div:has(svg[aria-label="Like"], svg[aria-label="Unlike"]):has(svg[aria-label="Comment"]):not(:has(video)):not([role="dialog"]):not(:has([role="dialog"])) {
+html[data-instatv-page="reel"] div:has(svg[aria-label="Like"], svg[aria-label="Unlike"]):has(svg[aria-label="Comment"]):not(:has(video)):not([role="dialog"]):not(:has([role="dialog"])),
+html[data-instatv-page="post"] div:has(svg[aria-label="Like"], svg[aria-label="Unlike"]):has(svg[aria-label="Comment"]):not(:has(video)):not([role="dialog"]):not(:has([role="dialog"])) {
   opacity: 0 !important;
   pointer-events: none !important;
 }

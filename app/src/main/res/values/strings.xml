@@ -16,10 +16,8 @@
     <string name="menu_reels">Reels</string>
     <string name="menu_search">Search</string>
     <string name="menu_collections">Collections</string>
-    <string name="menu_refresh">Refresh collections</string>
-    <string name="menu_load_collections">Load collections</string>
-    <string name="toast_loading_collections">Loading your collections…</string>
-    <string name="menu_loading">Loading…</string>
-    <string name="menu_no_collections">No collections found</string>
-    <string name="menu_not_loaded">Not loaded yet</string>
+    <string name="menu_loading_collections">Loading collections…</string>
+    <string name="menu_collections_failed">Couldn\'t load collections</string>
+    <string name="menu_retry">Retry</string>
+    <string name="toast_opening">Opening %1$s…</string>
 </resources>

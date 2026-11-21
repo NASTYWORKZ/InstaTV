@@ -14,8 +14,15 @@ import org.json.JSONObject
  */
 class PageBridge(private val webView: WebView, private val listener: Listener) {
 
-    data class Comment(val user: String, val text: String)
-    data class Collection(val name: String, val url: String)
+    /** [media]: validated https image URL (GIF / sticker) or null; [likes]: display text such as "1,234". */
+    data class Comment(
+        val user: String,
+        val text: String,
+        val media: String? = null,
+        val liked: Boolean = false,
+        val likes: String = "",
+    )
+    data class Collection(val name: String, val url: String, val cover: String? = null)
 
     interface Listener {
         fun onComments(items: List<Comment>)
@@ -55,6 +62,13 @@ class PageBridge(private val webView: WebView, private val listener: Listener) {
     }
 
     fun requestComments() = request("comments")
+
+    /** Likes / unlikes comment [index] of the last scrape (Instagram's own per-comment control). */
+    fun likeComment(index: Int) {
+        webView.evaluateJavascript(
+            "(function(){try{return window.InstaTV?InstaTV.likeComment($index,false)===true:false}catch(e){return false}})()",
+        ) { result -> if (result != "true") listener.onActionFailed("likeComment") }
+    }
     fun requestCollections() = request("collections")
     fun requestPlaylist() = request("playlist")
 
@@ -118,6 +132,7 @@ class PageBridge(private val webView: WebView, private val listener: Listener) {
             "goSearch" -> "Search"
             "mute" -> "Mute"
             "collections" -> "collections"
+            "likeComment" -> "that comment's Like"
             "playlist" -> "saved reels"
             else -> "that control"
         }
@@ -133,7 +148,11 @@ class PageBridge(private val webView: WebView, private val listener: Listener) {
                 val o = arr.optJSONObject(i) ?: continue
                 val user = clean(o.optString("user", ""), 64)
                 val text = clean(o.optString("text", ""), 2000)
-                if (text.isNotEmpty()) out.add(Comment(user, text))
+                val media = o.optString("media", "").takeIf { UrlPolicy.isMediaUrl(it) }
+                val likes = clean(o.optString("likes", ""), 16)
+                if (text.isNotEmpty() || media != null) {
+                    out.add(Comment(user, text, media, o.optBoolean("liked", false), likes))
+                }
             }
             return out
         }
@@ -148,7 +167,8 @@ class PageBridge(private val webView: WebView, private val listener: Listener) {
                 val name = clean(o.optString("name", ""), 100)
                 val url = o.optString("url", "")
                 if (name.isEmpty() || !UrlPolicy.isInstagramContentUrl(url) || !seen.add(url)) continue
-                out.add(Collection(name, url))
+                val cover = o.optString("cover", "").takeIf { UrlPolicy.isMediaUrl(it) }
+                out.add(Collection(name, url, cover))
             }
             return out
         }

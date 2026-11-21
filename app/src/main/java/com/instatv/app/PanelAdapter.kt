@@ -7,6 +7,7 @@ import android.text.style.StyleSpan
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.ImageView
 import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
 
@@ -14,55 +15,83 @@ import androidx.recyclerview.widget.RecyclerView
 class PanelAdapter(private val onClick: (Row) -> Unit = {}) :
     RecyclerView.Adapter<PanelAdapter.Holder>() {
 
-    /** [key] identifies a clickable row; null = focusable but inert (e.g. a comment). */
+    /**
+     * [key] identifies a clickable row; null = focusable but inert. [header] rows are not focusable.
+     * [thumb]: cover image at the left (collection cards); [media]: image under the text (comment GIF).
+     */
     data class Row(
         val title: String,
         val body: String? = null,
         val header: Boolean = false,
         val key: String? = null,
+        val thumb: String? = null,
+        val media: String? = null,
+        val card: Boolean = false,
     )
 
-    class Holder(val text: TextView) : RecyclerView.ViewHolder(text)
+    class Holder(view: View) : RecyclerView.ViewHolder(view) {
+        val text: TextView = view.findViewById(R.id.text)
+        val thumb: ImageView = view.findViewById(R.id.thumb)
+        val media: ImageView = view.findViewById(R.id.media)
+    }
 
     private var rows: List<Row> = emptyList()
 
     fun submit(newRows: List<Row>) {
         val old = rows
         rows = newRows
-        if (newRows.size > old.size && newRows.subList(0, old.size) == old) {
-            notifyItemRangeInserted(old.size, newRows.size - old.size)  // keeps focus while comments grow
-        } else {
-            @Suppress("NotifyDataSetChanged")
-            notifyDataSetChanged()
+        when {
+            newRows.size > old.size && newRows.subList(0, old.size) == old ->
+                notifyItemRangeInserted(old.size, newRows.size - old.size)   // keeps focus while comments grow
+            newRows.size == old.size -> {
+                for (i in newRows.indices) if (newRows[i] != old[i]) notifyItemChanged(i)
+            }
+            else -> {
+                @Suppress("NotifyDataSetChanged")
+                notifyDataSetChanged()
+            }
         }
     }
 
     override fun getItemCount() = rows.size
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder =
-        Holder(LayoutInflater.from(parent.context).inflate(R.layout.item_row, parent, false) as TextView)
+        Holder(LayoutInflater.from(parent.context).inflate(R.layout.item_row, parent, false))
 
     override fun onBindViewHolder(holder: Holder, position: Int) {
         val row = rows[position]
+        val root = holder.itemView
         val tv = holder.text
         if (row.body == null) {
             tv.text = row.title
         } else {
             val sb = SpannableStringBuilder(row.title)
             sb.setSpan(StyleSpan(Typeface.BOLD), 0, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            sb.append('\n').append(row.body)
+            if (row.body.isNotEmpty()) sb.append('\n').append(row.body)
             tv.text = sb
         }
-        tv.isFocusable = !row.header
-        tv.alpha = if (row.header) 0.6f else 1f
-        tv.textSize = if (row.header || row.body != null) 16f else 20f
-        if (row.key != null) {
-            tv.setOnClickListener { onClick(row) }
-        } else {
-            tv.setOnClickListener(null)
-            tv.isClickable = false
+        root.isFocusable = !row.header
+        root.alpha = if (row.header) 0.6f else 1f
+        tv.textSize = when {
+            row.card -> 22f
+            row.header || row.body != null -> 16f
+            else -> 20f
         }
-        tv.importantForAccessibility =
+        if (row.card) {
+            holder.thumb.visibility = View.VISIBLE
+            ImageLoader.load(holder.thumb, row.thumb, hideUntilLoaded = false)
+        } else {
+            holder.thumb.tag = null
+            holder.thumb.visibility = View.GONE
+        }
+        ImageLoader.load(holder.media, row.media, hideUntilLoaded = true)
+        if (row.key != null) {
+            root.setOnClickListener { onClick(row) }
+        } else {
+            root.setOnClickListener(null)
+            root.isClickable = false
+        }
+        root.importantForAccessibility =
             if (row.header) View.IMPORTANT_FOR_ACCESSIBILITY_NO else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
     }
 }
