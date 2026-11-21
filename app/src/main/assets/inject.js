@@ -67,7 +67,10 @@
     return 'other';
   }
   function markPage() {
-    try { document.documentElement.setAttribute('data-instatv-page', pageType()); } catch (e) {}
+    try {
+      var h = document.documentElement, t = pageType();
+      if (h.getAttribute('data-instatv-page') !== t) h.setAttribute('data-instatv-page', t);
+    } catch (e) {}
   }
   markPage();   // runs on every injection, also after in-page navigation
 

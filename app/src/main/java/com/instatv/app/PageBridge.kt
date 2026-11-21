@@ -47,12 +47,17 @@ class PageBridge(private val webView: WebView, private val listener: Listener) {
         webView.addJavascriptInterface(Native(), "InstaTVNative")
     }
 
-    /** Call from onPageFinished and doUpdateVisitedHistory. Idempotent on the JS side. */
+    /**
+     * Call from onPageFinished and doUpdateVisitedHistory. Idempotent on the JS side. The style text
+     * is only (re)written when it differs: replacing a stylesheet re-matches the whole document,
+     * which costs a few hundred ms on a slow TV stick, and in-page navigation (every reel change)
+     * calls this again.
+     */
     fun inject() {
-        val styleJs = "(function(){try{var s=document.getElementById('instatv-css');" +
+        val styleJs = "(function(){try{var c=" + JSONObject.quote(css) + ";var s=document.getElementById('instatv-css');" +
             "if(!s){s=document.createElement('style');s.id='instatv-css';" +
             "(document.head||document.documentElement).appendChild(s);}" +
-            "s.textContent=" + JSONObject.quote(css) + ";}catch(e){}})();"
+            "if(s.textContent!==c)s.textContent=c;}catch(e){}})();"
         webView.evaluateJavascript(styleJs + "\n" + script, null)
     }
 
