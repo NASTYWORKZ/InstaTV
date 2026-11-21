@@ -55,3 +55,15 @@ A personal, sideloaded app for Android TV and Fire TV that makes Instagram usabl
 - Builds to a debug APK.
 - Runs in an Android TV emulator: login via pointer mode, left/right changes reel, each button performs its action, collections open and play.
 - Sideload to the real device with `adb install`.
+
+## Addendum 2026-11-22: native player (user's decision)
+
+The web-page wrapper is too slow on the Fire TV Stick (Instagram's own page keeps the CPU busy and each reel change takes over a second). The user chose the fallback approach from "Approaches": fetch reels as data and play them in the app's own video player, accepting that this goes against Instagram's terms and carries some account risk.
+
+Design (builder's calls):
+- Login stays on Instagram's own page in the WebView. The app never reads, stores or forwards the password. Session cookies stay inside the WebView's cookie store; they are never logged or copied elsewhere.
+- Data comes from the same web endpoints the logged-in site itself calls, requested with `fetch` from inside a hidden WebView on the instagram.com origin, so cookies, user agent and headers are the browser's own. No forged mobile-app signatures.
+- Requests are paced like a person browsing (one feed page at a time, no parallel bursts). On 401/403/429 or a login/checkpoint redirect the app stops calling, shows a message and falls back to web mode.
+- Video plays in Media3 ExoPlayer, full height, centred, with the next reel pre-buffered so Up/Down switch immediately. Sound always on. Auto-advance as before.
+- Same remote mapping, side panels, legend and glow as the web mode. Comments, like, save, collections and save-to-collection use the web endpoints instead of clicking page elements.
+- Web mode stays in the app: used for login and search, selectable from the menu, and the automatic fallback when the data route fails.
