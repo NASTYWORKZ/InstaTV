@@ -62,6 +62,7 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
     private var column: ColumnGeometry? = null
     private var lastHomeRedirect = 0L
     private lateinit var ambient: AmbientController
+    private var lowEnd = false                // low-RAM device (Fire TV Stick): lighter background work
     private var hintHide: Runnable? = null
     private var lastAdvance = 0L
 
@@ -99,9 +100,11 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
         bridge = PageBridge(web, this)
         background = BackgroundPage(this, findViewById(R.id.webHost), column!!, { applySettings(it) }, USER_AGENT, this)
         pointer = PointerController(findViewById(R.id.cursor), web) { column }
-        ambient = AmbientController(this, findViewById(R.id.ambientLeft), findViewById(R.id.ambientRight), { column }) {
-            UrlPolicy.isVideoPage(web.url)
-        }
+        lowEnd = DeviceTier.isLowEnd(this)
+        ambient = AmbientController(
+            this, findViewById(R.id.ambientLeft), findViewById(R.id.ambientRight), { column },
+            { UrlPolicy.isVideoPage(web.url) }, light = lowEnd,
+        )
         collections = loadCachedCollections()
         setState(UiState())
         showHint()
@@ -145,7 +148,9 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
             override fun onPageFinished(view: WebView, url: String?) {
                 if (redirectHomeToReels(url)) return
                 if (isInstagramPage(url)) bridge.inject()
-                if (UrlPolicy.isReelsFeed(url) && collectionsState == Load.IDLE) {
+                // On a low-RAM device a second Instagram page (the desktop saved page) next to the
+                // feed costs memory and CPU the feed needs: collections load when the menu opens.
+                if (!lowEnd && UrlPolicy.isReelsFeed(url) && collectionsState == Load.IDLE) {
                     web.postDelayed({ fetchCollections() }, AUTO_FETCH_DELAY_MS)
                 }
             }
@@ -329,6 +334,7 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
      */
     private fun stepReel(next: Boolean) {
         lastAdvance = SystemClock.uptimeMillis()
+        ambient.holdOff(REEL_CHANGE_HOLD_MS)
         if (UrlPolicy.isReelsFeed(web.url)) pointer.swipe(up = next) else bridge.act(if (next) "next" else "prev")
     }
 
@@ -796,6 +802,7 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
         const val HOLD_STEP_MS = 900L
         const val PREF_COLLECTIONS = "collections"
         const val HINT_MS = 4000L
+        const val REEL_CHANGE_HOLD_MS = 1200L   // the glow pauses while the page swaps reels
         val USERNAME = Regex("^[A-Za-z0-9._]{1,30}$")
 
         val KEYS = mapOf(

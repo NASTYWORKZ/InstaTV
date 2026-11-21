@@ -14,6 +14,10 @@ import android.widget.ImageView
  * a tiny bitmap; [AmbientGlow] turns its left / right edge strips into eased zone colours and
  * renders each side as a small soft glow bitmap, which [left] / [right] (fitXY, bilinear) stretch
  * over the black space beside the column. Off video pages the glow eases to black.
+ *
+ * [light] (low-end devices, see [DeviceTier]) samples once a second and eases at 10 fps instead of
+ * ~6 / 20 per second. [holdOff] freezes the glow for a moment, e.g. while a reel change is in
+ * flight, so it does not compete with the page for the CPU / GPU.
  */
 class AmbientController(
     private val activity: Activity,
@@ -21,7 +25,10 @@ class AmbientController(
     private val right: ImageView,
     private val column: () -> ColumnGeometry?,
     private val shouldRun: () -> Boolean,
+    light: Boolean = false,
 ) {
+    private val sampleMs = if (light) LIGHT_SAMPLE_MS else SAMPLE_MS
+    private val frameMs = if (light) LIGHT_FRAME_MS else FRAME_MS
     private val main = Handler(Looper.getMainLooper())
     private val glow = AmbientGlow()
     private val sample = Bitmap.createBitmap(SAMPLE_W, SAMPLE_H, Bitmap.Config.ARGB_8888)
@@ -33,6 +40,7 @@ class AmbientController(
     private var busy = false
     private var lastSample = 0L
     private var lastFrame = 0L
+    private var holdUntil = 0L
 
     init {
         left.setImageBitmap(leftBmp)
@@ -43,18 +51,23 @@ class AmbientController(
         override fun run() {
             if (!running) return
             val now = SystemClock.uptimeMillis()
+            if (now < holdUntil) {
+                lastFrame = now
+                main.postDelayed(this, frameMs)
+                return
+            }
             if (shouldRun()) {
-                if (now - lastSample >= SAMPLE_MS) {
+                if (now - lastSample >= sampleMs) {
                     lastSample = now
                     capture()
                 }
             } else {
                 glow.setTargetsBlack()
             }
-            val dt = if (lastFrame == 0L) FRAME_MS else now - lastFrame
+            val dt = if (lastFrame == 0L) frameMs else now - lastFrame
             lastFrame = now
             if (glow.step(dt)) render()
-            main.postDelayed(this, FRAME_MS)
+            main.postDelayed(this, frameMs)
         }
     }
 
@@ -63,6 +76,11 @@ class AmbientController(
         running = true
         lastFrame = 0L
         main.post(tick)
+    }
+
+    /** No sampling or redraw for [ms]; the glow then eases on from where it was. */
+    fun holdOff(ms: Long) {
+        holdUntil = SystemClock.uptimeMillis() + ms
     }
 
     fun stop() {
@@ -102,5 +120,7 @@ class AmbientController(
         const val SAMPLE_H = 32
         const val SAMPLE_MS = 160L
         const val FRAME_MS = 50L
+        const val LIGHT_SAMPLE_MS = 1000L
+        const val LIGHT_FRAME_MS = 100L
     }
 }

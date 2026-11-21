@@ -57,6 +57,7 @@ class BackgroundPage(
         isFocusableInTouchMode = false
         setBackgroundColor(Color.BLACK)
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        visibility = View.INVISIBLE   // shown (behind the column) only while a job runs; see load / finish
     }
     private val bridge: PageBridge
     private var job: Kind? = null
@@ -187,6 +188,7 @@ class BackgroundPage(
         loadGen++
         // The saved / collection pages list what we need only to desktop browsers; reel pages use the phone layout.
         web.settings.userAgentString = if (mobile) mobileUserAgent else DESKTOP_USER_AGENT
+        web.visibility = View.VISIBLE
         web.onResume()
         web.loadUrl(url)
     }
@@ -196,6 +198,10 @@ class BackgroundPage(
         job = null
         saveTo = null
         web.loadUrl("about:blank")
+        // Idle: not drawn every frame behind the column (the render thread composites every
+        // visible WebView, covered or not), and its page counts as hidden.
+        web.visibility = View.INVISIBLE
+        web.onPause()
         loadGen++
         if (next && queue.isNotEmpty()) main.post { drain() }
     }

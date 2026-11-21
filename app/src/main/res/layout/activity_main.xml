@@ -2,8 +2,8 @@
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/root"
     android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:background="@android:color/black">
+    android:layout_height="match_parent">
+    <!-- No background of its own: the window background is already black (one full-screen fill less per frame). -->
 
     <!-- Ambilight sides: tiny glow bitmaps stretched (bilinear) over the space beside the column;
          widths are set in code. -->
