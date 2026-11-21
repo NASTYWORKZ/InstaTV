@@ -30,7 +30,7 @@
     saveToCollectionText: /^(save to collection|add to collection|save to…?|add to…?)$/i,
     appBannerText: /^(open( in)? (the )?app|use the app|get the app|open instagram)$/i,
     addCommentText: /add a comment/i,
-    commentNoise: /^(reply|replies|see translation|view all.*|view replies.*|hide replies|\d+\s*[smhdwy]|\d+\s*(likes?|replies?)|like|liked by.*|edited|author|pinned|verified|·|•)$/i,
+    commentNoise: /^(reply|replies|see translation|view all.*|view replies.*|hide replies|\d+\s*[smhdwy]|[\d.,]+\s*[kKmM]?\s*(likes?|replies?)|like|liked by.*|edited|author|pinned|verified|·|•)$/i,
     usernameHref: /^\/([A-Za-z0-9._]{1,30})\/$/,
     username: /^[A-Za-z0-9._]{1,30}$/,
     commentsPath: /\/comments\/?$/,
@@ -112,9 +112,21 @@
   function click(el) {
     if (!el) return false;
     var t = (el.closest && el.closest(SEL.clickable)) || el;
-    if (typeof t.click === 'function') t.click();
-    else t.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+    tap(t);
     return true;
+  }
+
+  /** A full pointer + mouse + click sequence at the element's centre: after a reel swipe Instagram's
+      controls ignore a bare click() but react to this. */
+  function tap(t) {
+    var r = t.getBoundingClientRect();
+    var o = { bubbles: true, cancelable: true, view: window, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2,
+      pointerId: 1, pointerType: 'touch', isPrimary: true, button: 0 };
+    t.dispatchEvent(new PointerEvent('pointerdown', o));
+    t.dispatchEvent(new MouseEvent('mousedown', o));
+    t.dispatchEvent(new PointerEvent('pointerup', o));
+    t.dispatchEvent(new MouseEvent('mouseup', o));
+    t.dispatchEvent(new MouseEvent('click', o));
   }
 
   function scrollableAncestor(el) {
