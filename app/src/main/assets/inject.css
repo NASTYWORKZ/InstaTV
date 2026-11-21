@@ -7,9 +7,12 @@ html:not([data-instatv-page="login"]) body {
   background: #000 !important;
 }
 
-/* Bottom / top navigation (everywhere except login). Links stay in the DOM for inject.js. */
-html:not([data-instatv-page="login"]) nav,
-html:not([data-instatv-page="login"]) [role="navigation"] {
+/* Top navigation on video pages only (elsewhere, e.g. Explore, it holds the search field).
+   Links stay in the DOM for inject.js. */
+html[data-instatv-page="reel"] nav,
+html[data-instatv-page="reel"] [role="navigation"],
+html[data-instatv-page="post"] nav,
+html[data-instatv-page="post"] [role="navigation"] {
   display: none !important;
 }
 

@@ -347,7 +347,17 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
         if (on) closePanel()
         web.isFocusable = on
         web.isFocusableInTouchMode = on
-        if (!on) imm.hideSoftInputFromWindow(web.windowToken, 0)
+        if (!on) {
+            // Leave any page field so the keyboard cannot come back and swallow D-pad keys.
+            // Repeated once: some pages re-focus their search field right after a blur.
+            val leave = Runnable {
+                web.evaluateJavascript("(function(){var e=document.activeElement;if(e&&e.blur)e.blur();})()", null)
+                web.clearFocus()
+                imm.hideSoftInputFromWindow(web.windowToken, 0)
+            }
+            leave.run()
+            web.postDelayed(leave, 400)
+        }
         textEntryLeft = false
         pointer.enabled = on
         setState(state.copy(pointer = on))
