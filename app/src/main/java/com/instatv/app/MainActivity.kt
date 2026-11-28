@@ -680,12 +680,14 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
         val rows = mutableListOf(
             PanelAdapter.Row(getString(R.string.menu_reels), key = ROW_REELS),
             PanelAdapter.Row(getString(R.string.menu_search), key = ROW_SEARCH),
-            PanelAdapter.Row(
-                getString(if (mode == Mode.NATIVE) R.string.menu_player_native else R.string.menu_player_web), key = ROW_PLAYER,
-            ),
-            PanelAdapter.Row(getString(R.string.menu_collections), header = true),
         )
         val n = native
+        // Liked posts play in the native player only; web mode has no Liked card.
+        if (mode == Mode.NATIVE && n != null) {
+            rows.add(PanelAdapter.Row(getString(R.string.menu_liked), key = ROW_LIKED, thumb = n.likedCover, card = true, icon = R.drawable.heart_cover))
+        }
+        rows.add(PanelAdapter.Row(getString(if (mode == Mode.NATIVE) R.string.menu_player_native else R.string.menu_player_web), key = ROW_PLAYER))
+        rows.add(PanelAdapter.Row(getString(R.string.menu_collections), header = true))
         if (mode == Mode.NATIVE && n != null) {
             val ic = n.collections
             ic?.forEach { rows.add(PanelAdapter.Row(it.name, key = IG_COLLECTION_KEY + it.id, thumb = it.cover, card = true)) }
@@ -754,6 +756,19 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
                     setPointer(true)
                 }
                 key == ROW_PLAYER -> togglePlayer()
+                key == ROW_LIKED -> {
+                    showToast(getString(R.string.toast_loading_likes))
+                    n.playLiked { result ->
+                        when (result) {
+                            NativeMode.Open.OK -> {
+                                toast?.cancel()
+                                if (state.panel == Panel.MENU) closePanel()
+                            }
+                            NativeMode.Open.FAILED -> showToast(getString(R.string.toast_likes_failed))
+                            NativeMode.Open.EMPTY -> showToast(getString(R.string.toast_no_likes))
+                        }
+                    }
+                }
                 key == ROW_RETRY -> {
                     n.loadCollections(force = true) { if (state.panel == Panel.MENU) renderMenu() }
                     renderMenu()
@@ -1113,6 +1128,7 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
         const val ROW_REELS = "row:reels"
         const val ROW_SEARCH = "row:search"
         const val ROW_RETRY = "row:retry"
+        const val ROW_LIKED = "row:liked"
         const val ROW_PLAYER = "row:player"
         const val IG_COLLECTION_KEY = "igc:"
         const val PREF_PLAYER = "player"

@@ -25,6 +25,10 @@
 
     <string name="menu_reels">Reels</string>
     <string name="menu_search">Search</string>
+    <string name="menu_liked">Liked</string>
+    <string name="toast_loading_likes">Loading likes…</string>
+    <string name="toast_likes_failed">Couldn\'t load likes</string>
+    <string name="toast_no_likes">No liked videos yet</string>
     <string name="menu_collections">Collections</string>
     <string name="menu_loading_collections">Loading collections…</string>
     <string name="menu_collections_failed">Couldn\'t load collections</string>

@@ -57,6 +57,124 @@ object IgParse {
         return Page(out, cursor, o.optBoolean("more_available", false) && cursor != null)
     }
 
+    /**
+     * "Your activity" → Likes, a Bloks reply (liked_media_screen / liked_next): the liked items in the
+     * site's order (newest like first) and the params of the liked_next action for the next page
+     * (null = end). Items carry no video URLs; [likedInfo] reads those per item.
+     */
+    fun likedBloks(body: String): LikedList {
+        val o = obj(body.trim().removePrefix("for (;;);"))
+        val payload = o.optJSONObject("payload") ?: throw BadResponse("no bloks payload")
+        val text = StringBuilder().also { collectStrings(payload, it, 0) }.toString()
+        if (!text.contains("\"media_id\"") && !text.contains("liked_next")) throw BadResponse("not the likes screen")
+        val refs = ArrayList<LikedRef>()
+        val seen = HashSet<String>()
+        for (r in Lispy.records(text, "media_id")) {
+            if (refs.size >= MAX_PAGE) break
+            val pk = (r["media_id"] as? String)?.substringBefore('_')?.takeIf { PK.matches(it) } ?: continue
+            val code = (r["media_code"] as? String)?.takeIf { PageBridge.REEL_CODE.matches(it) } ?: continue
+            if (!seen.add(pk)) continue
+            refs.add(LikedRef(pk, code, Lispy.int(r["media_type"]) == 2))
+        }
+        val next = Lispy.records(text, "page_size").firstOrNull { it.containsKey("cursor") && it.containsKey("activity_center_params") }
+            ?.let { r ->
+                val p = JSONObject()
+                for ((k, v) in r) if (v is String && v.length <= 20_000) p.put(k, v)
+                p.takeIf { (p.optString("cursor").isNotEmpty()) }?.toString()
+            }
+        return LikedList(refs, next)
+    }
+
+    /** /api/v1/media/<pk>/info/ for a liked item: the playable reel (marked liked) or null (photo, carousel). */
+    fun likedInfo(body: String): Reel? = mediaPage(body).items.firstOrNull()?.also { it.liked = true }
+
+    private fun collectStrings(v: Any?, out: StringBuilder, depth: Int) {
+        if (depth > 200 || out.length > 6_000_000) return
+        when (v) {
+            is String -> if (v.contains('(')) out.append(v).append('\n')
+            is JSONObject -> v.keys().forEach { collectStrings(v.opt(it), out, depth + 1) }
+            is JSONArray -> for (i in 0 until v.length()) collectStrings(v.opt(i), out, depth + 1)
+        }
+    }
+
+    /**
+     * Reads Bloks "lispy" expressions such as `(f4i, (dkc, "media_id", "media_code"), (dkc, "1_2", "Abc"))`:
+     * a key tuple followed by a value tuple. Function names are minified and change between deploys, so
+     * only the shape is relied on. Values: strings, null, atoms, nested tuples (a list, name first).
+     */
+    internal object Lispy {
+        fun records(text: String, firstKey: String): List<Map<String, Any?>> {
+            val out = ArrayList<Map<String, Any?>>()
+            val re = Regex("\\(\\s*[A-Za-z0-9_]+\\s*,\\s*\"" + Regex.escape(firstKey) + "\"\\s*,")
+            for (m in re.findAll(text)) {
+                if (out.size >= 500) break
+                try {
+                    val r = Reader(text, m.range.first)
+                    val keys = r.value() as? List<*> ?: continue
+                    r.ws()
+                    if (r.peek() != ',') continue
+                    r.i++
+                    val vals = r.value() as? List<*> ?: continue
+                    val names = keys.drop(1)
+                    if (names.any { it !is String } || vals.size - 1 != names.size) continue
+                    out.add(names.indices.associate { names[it] as String to vals[it + 1] })
+                } catch (e: Exception) {
+                    continue   // truncated / unexpected shape: skip this one
+                }
+            }
+            return out
+        }
+
+        /** `(ety, 2)` → 2. */
+        fun int(v: Any?): Int? = ((v as? List<*>)?.getOrNull(1) as? String)?.toIntOrNull()
+
+        private class Reader(val s: String, var i: Int) {
+            fun peek(): Char = if (i < s.length) s[i] else throw IllegalStateException("end")
+            fun ws() { while (i < s.length && s[i].isWhitespace()) i++ }
+
+            fun value(depth: Int = 0): Any? {
+                if (depth > 64) throw IllegalStateException("deep")
+                ws()
+                return when (peek()) {
+                    '"' -> string()
+                    '(' -> {
+                        i++
+                        val items = ArrayList<Any?>()
+                        while (true) {
+                            ws()
+                            if (peek() == ')') { i++; break }
+                            items.add(value(depth + 1))
+                            ws()
+                            when (peek()) {
+                                ',' -> i++
+                                ')' -> {}
+                                else -> throw IllegalStateException("bad tuple")
+                            }
+                        }
+                        items
+                    }
+                    else -> {
+                        val start = i
+                        while (i < s.length && s[i] != ',' && s[i] != ')' && !s[i].isWhitespace()) i++
+                        val a = s.substring(start, i)
+                        if (a == "null") null else a
+                    }
+                }
+            }
+
+            private fun string(): String {
+                val start = i
+                i++
+                while (true) {
+                    val c = peek()
+                    if (c == '\\') i += 2 else if (c == '"') break else i++
+                }
+                i++
+                return org.json.JSONTokener(s.substring(start, i)).nextValue() as String   // JSON-style escapes
+            }
+        }
+    }
+
     /** One media dict; null unless it is a playable video with a valid pk and code. */
     fun reel(m: JSONObject): Reel? {
         val pk = (str(m, "pk") ?: str(m, "id")?.substringBefore('_'))?.takeIf { PK.matches(it) } ?: return null

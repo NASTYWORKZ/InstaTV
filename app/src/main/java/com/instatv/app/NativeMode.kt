@@ -41,7 +41,10 @@ class NativeMode(
 
     var collection: IgCollection? = null
         private set
+    /** A playlist (collection or liked posts) is playing instead of the reels feed. */
     val inCollection: Boolean get() = collQueue != null
+    private var likedList = false             // the playlist is the liked posts
+    private var likedGen = 0                  // cancels a pending [playLiked]
 
     private var started = false
     private var resumeAt = 0L                 // position to resume at after onStop
@@ -146,25 +149,75 @@ class NativeMode(
     // ---- collections as playlists ----
 
     fun playCollection(c: IgCollection) {
+        likedGen++
+        enterList(FeedQueue({ it.pk }, minGapMs = LIST_GAP_MS), c, liked = false)
+        ui.onSpinner(true)
+        maybeFetch()
+    }
+
+    private fun enterList(queue: FeedQueue<Reel>, c: IgCollection?, liked: Boolean) {
         if (!inCollection) {
             feedResumeIndex = feed.index
             feedResumeAt = player.positionMs()
         }
         reqGen++
-        collQueue = FeedQueue({ it.pk }, minGapMs = 1_500)
+        collQueue = queue
         collection = c
+        likedList = liked
         waitingForMore = false
         player.clearSpare()
-        ui.onSpinner(true)
-        maybeFetch()
+    }
+
+    enum class Open { OK, FAILED, EMPTY }
+
+    /** Thumbnail of the newest liked video seen so far (the menu card's cover). */
+    var likedCover: String? = null
+        private set
+
+    /**
+     * The user's liked posts (newest first) as a playlist. Unlike a collection, the current list keeps
+     * playing until the first playable video is in: [done] gets OK once it plays, otherwise FAILED /
+     * EMPTY and nothing changes. Photo-only pages are skipped with the usual pacing (one request at a
+     * time, [LIST_GAP_MS] apart, two pages without anything new end the list).
+     */
+    fun playLiked(done: (Open) -> Unit) {
+        val gen = ++likedGen
+        val queue = FeedQueue<Reel>({ it.pk }, minGapMs = LIST_GAP_MS)
+        fun step() {
+            if (gen != likedGen) return
+            if (api.refused) return done(Open.FAILED)
+            api.likedItems(queue.begin(SystemClock.uptimeMillis())) { page ->
+                if (gen != likedGen) return@likedItems
+                if (page == null) {
+                    queue.failed()
+                    return@likedItems done(Open.FAILED)
+                }
+                queue.append(page)
+                val first = queue.current
+                when {
+                    first != null -> {
+                        likedCover = first.thumb ?: likedCover
+                        enterList(queue, null, liked = true)
+                        show(first)
+                        maybeFetch()
+                        done(Open.OK)
+                    }
+                    queue.hasMore -> main.postDelayed({ step() }, LIST_GAP_MS)
+                    else -> done(Open.EMPTY)
+                }
+            }
+        }
+        step()
     }
 
     /** Back from a collection to the reels feed, at the reel and time it was left. */
     fun backToFeed(): Boolean {
+        likedGen++
         if (!inCollection) return false
         reqGen++
         collQueue = null
         collection = null
+        likedList = false
         waitingForMore = false
         player.clearSpare()
         feed.moveTo(feedResumeIndex)
@@ -193,7 +246,11 @@ class NativeMode(
         val gen = reqGen
         val c = collection
         val done: (Page<Reel>?) -> Unit = { page -> onPage(queue, gen, page) }
-        if (c != null) api.collectionItems(c, cursor, done) else api.feed(cursor, queue.lastKeys, done)
+        when {
+            likedList -> api.likedItems(cursor, done)
+            c != null -> api.collectionItems(c, cursor, done)
+            else -> api.feed(cursor, queue.lastKeys, done)
+        }
     }
 
     private fun onPage(queue: FeedQueue<Reel>, gen: Int, page: Page<Reel>?) {
@@ -375,6 +432,7 @@ class NativeMode(
         const val TIMING_TAG = "InstaTV-T"
         const val PRELOAD_DELAY_MS = 250L
         const val PREFETCH_AT = 3
+        const val LIST_GAP_MS = 1_500L
         const val STALE_MS = 5 * 60_000L
     }
 }

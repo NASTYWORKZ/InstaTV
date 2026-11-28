@@ -28,6 +28,7 @@ class PanelAdapter(private val onClick: (Row) -> Unit = {}) :
         val media: String? = null,
         val card: Boolean = false,
         val subtle: Boolean = false,   // e.g. the caption above the comments: dimmer, italic
+        val icon: Int = 0,             // drawable shown on a card while [thumb] is null / loading
     )
 
     class Holder(view: View) : RecyclerView.ViewHolder(view) {
@@ -82,6 +83,7 @@ class PanelAdapter(private val onClick: (Row) -> Unit = {}) :
         if (row.card) {
             holder.thumb.visibility = View.VISIBLE
             ImageLoader.load(holder.thumb, row.thumb, hideUntilLoaded = false)
+            if (row.icon != 0) holder.thumb.setImageResource(row.icon)   // replaced if the thumb loads
         } else {
             holder.thumb.tag = null
             holder.thumb.visibility = View.GONE

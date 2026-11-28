@@ -91,6 +91,37 @@ parsing.
 - Response: `items[].media` (same media fields as above, plus `video_duration` (s),
   `video_versions[].bandwidth`, `has_viewer_saved`, `saved_collection_ids`), `more_available`, `next_max_id`.
 
+### Liked posts ("Your activity" → Interactions → Likes, observed 2026-11-28)
+- `/your_activity/interactions/likes/` is a **Bloks** screen, not GraphQL/REST. `GET /api/v1/feed/liked/`
+  (the mobile app's list) answers HTTP 400 `{"message": "useragent mismatch"}` for the web client.
+- First page: `POST /async/wbloks/fetch/?appid=com.instagram.privacy.activity_center.liked_media_screen&type=app&__bkv=<id>`.
+  Next pages: the same URL with `appid=com.instagram.privacy.activity_center.liked_next&type=action`.
+  - `__bkv`: Bloks versioning id from the page HTML (`"WebBloksVersioningID",[],{"versioningID":"<hex>"}`).
+  - Body (form-encoded): `__d=www, __user=0, __a=1, __comet_req, fb_dtsg, jazoest, lsd` (same token sources as
+    GraphQL) + `params` = JSON of the screen / action params (`{}` for the first page). The site also sends
+    `__req, __hs, dpr, __ccg, __rev, __s, __hsi, __dyn, __csr, __hsdp, __hblp, __sjsp, __spin_*, __crn`; not needed.
+  - Headers (names) sent by the site: `Content-Type`, `Referer`; the app adds `X-FB-LSD`, `X-ASBD-ID`. No
+    `X-CSRFToken` / `X-IG-App-ID`.
+  - Code path in the site's JS: `WebBloksHasteAppLoader.getAsyncFetchData` → `{params: JSON.stringify(params)}`;
+    actions use `type=action` (`fetchAction`).
+- Response: `for (;;);` + JSON `{"__ar":1, "rid", "payload": {"layout": {"bloks_payload": {"data", "tree",
+  "embedded_payloads", ...}}, "server_data"}}`. The content is Bloks "lispy" text inside string values, with
+  minified function names that change between deploys, e.g.
+  `(f4i, (dkc, "media_id", "media_code", "media_product_type", "media_type", "media_image_url", "location_name",
+  "icon", "margin_right", "accessibility_label"), (dkc, "<pk>_<owner pk>", "<code>", "clips", (ety, 2), "<thumb url>", ...))`
+  per item (a key tuple then a value tuple). `media_type` 2 = video, 1 = photo, 8 = carousel.
+- Pagination: the reply contains the `liked_next` action with
+  `(… "page_size", "activity_center_params", "cursor", "container_id", "element_id"), (… "9", "<JSON>", "<cursor>", "<id>", "<id>")`;
+  sending those five values (strings) as `params` returns the next page (18 items on the first page, 9 after,
+  no overlap, a new cursor each time). No `liked_next` in a reply = end of the list (assumed; not reached).
+- Order: the site's default (newest like first). The items carry no video URLs, captions or like state.
+- Per item: `GET /api/v1/media/<pk>/info/` (REST headers as above) → `{"items": [<media>], "num_results": 1,
+  "more_available": false, "status": "ok"}`, the same media dict as the saved lists (`video_versions`,
+  `video_dash_manifest`, `video_duration`, `image_versions2`, `caption`, `user`, `has_liked: true`,
+  `has_viewer_saved`, `organic_tracking_token`, ...).
+- App: `IgApi.likedItems` reads one Bloks page, then the media of its videos three at a time (one request at a time);
+  photos and carousels are skipped like in collections. Sample: `app/src/test/resources/ig/liked_next.json`.
+
 ## Writes (read from the site's JS only; never sent during development)
 All are GraphQL mutations through `POST /api/graphql` with the common body/headers above.
 

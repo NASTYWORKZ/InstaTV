@@ -40,6 +40,7 @@ class IgApi(context: Context, host: ViewGroup, setup: (WebView) -> Unit, private
         val id: Int,
         val spec: JSONObject,
         val write: Boolean,
+        val soft: Boolean,      // optional feature: a non-200 / unparseable reply does not count towards the breaker
         val parse: (String) -> Any?,
         val done: (Any?) -> Unit,
     )
@@ -132,6 +133,55 @@ class IgApi(context: Context, host: ViewGroup, setup: (WebView) -> Unit, private
         rest(base + q, IgParse::mediaPage, cb)
     }
 
+    /**
+     * Videos the user liked, in the site's order, continuing at [cursor] (null = first page). The likes
+     * list is the site's Bloks screen (REST /api/v1/feed/liked/ refuses web clients); it names the items
+     * only, so each video's media is read with /api/v1/media/<pk>/info/, [LIKED_CHUNK] per returned
+     * page. The cursor (JSON) holds the items not read yet and the params of the next Bloks page.
+     */
+    fun likedItems(cursor: String?, cb: (Page<Reel>?) -> Unit) {
+        val st = try { cursor?.let { JSONObject(it) } } catch (e: Exception) { null }
+        val pending = ArrayList<String>()
+        st?.optJSONArray("pending")?.let { a -> for (i in 0 until a.length()) a.optString(i).takeIf { PK.matches(it) }?.let { pending.add(it) } }
+        val next = st?.optString("next", "")?.takeIf { it.isNotEmpty() }
+        if (pending.isNotEmpty()) return likedChunk(pending, next, cb)
+        if (cursor != null && next == null) {
+            main.post { cb(Page(emptyList(), null, false)) }
+            return
+        }
+        val spec = JSONObject().put("kind", "bloks")
+        if (next == null) {
+            spec.put("appid", "com.instagram.privacy.activity_center.liked_media_screen").put("type", "app").put("params", JSONObject())
+        } else {
+            val p = try { JSONObject(next) } catch (e: Exception) { main.post { cb(null) }; return }
+            spec.put("appid", "com.instagram.privacy.activity_center.liked_next").put("type", "action").put("params", p)
+        }
+        enqueue(spec, write = false, soft = true, parse = IgParse::likedBloks) { list: LikedList? ->
+            if (list == null) return@enqueue cb(null)
+            likedChunk(list.refs.filter { it.video }.map { it.pk }, list.next, cb)
+        }
+    }
+
+    private fun likedChunk(pending: List<String>, next: String?, cb: (Page<Reel>?) -> Unit) {
+        val take = pending.take(LIKED_CHUNK)
+        val left = pending.drop(LIKED_CHUNK)
+        val out = ArrayList<Reel>()
+        fun finishChunk() {
+            if (refused) return cb(null)
+            val more = left.isNotEmpty() || next != null
+            val c = JSONObject().put("pending", JSONArray(left)).put("next", next ?: "").toString()
+            cb(Page(out, if (more) c else null, more))
+        }
+        fun step(i: Int) {
+            if (i >= take.size) return finishChunk()
+            rest("/api/v1/media/${take[i]}/info/", IgParse::likedInfo, { r: Reel? ->
+                r?.let { out.add(it) }
+                step(i + 1)
+            }, soft = true)
+        }
+        step(0)
+    }
+
     // ---- writes (sent only from a user's OK on the matching panel control; never retried) ----
 
     fun setLiked(reel: Reel, like: Boolean, cb: (Boolean) -> Unit) {
@@ -175,15 +225,15 @@ class IgApi(context: Context, host: ViewGroup, setup: (WebView) -> Unit, private
 
     private fun <T> gql(name: String, doc: String, vars: JSONObject, write: Boolean, parse: (String) -> T, cb: (T?) -> Unit) {
         val spec = JSONObject().put("kind", "gql").put("name", name).put("doc", doc).put("vars", vars)
-        enqueue(spec, write, parse, cb)
+        enqueue(spec, write, false, parse, cb)
     }
 
-    private fun <T> rest(path: String, parse: (String) -> T, cb: (T?) -> Unit) {
-        enqueue(JSONObject().put("kind", "rest").put("path", path), false, parse, cb)
+    private fun <T> rest(path: String, parse: (String) -> T, cb: (T?) -> Unit, soft: Boolean = false) {
+        enqueue(JSONObject().put("kind", "rest").put("path", path), false, soft, parse, cb)
     }
 
     @Suppress("UNCHECKED_CAST")
-    private fun <T> enqueue(spec: JSONObject, write: Boolean, parse: (String) -> T, cb: (T?) -> Unit) {
+    private fun <T> enqueue(spec: JSONObject, write: Boolean, soft: Boolean, parse: (String) -> T, cb: (T?) -> Unit) {
         if (refused || destroyed) {
             main.post { cb(null) }
             return
@@ -192,7 +242,7 @@ class IgApi(context: Context, host: ViewGroup, setup: (WebView) -> Unit, private
             main.post { cb(null) }
             return
         }
-        queue.addLast(Call(nextId++, spec, write, parse) { cb(it as T?) })
+        queue.addLast(Call(nextId++, spec, write, soft, parse) { cb(it as T?) })
         pump()
     }
 
@@ -207,7 +257,7 @@ class IgApi(context: Context, host: ViewGroup, setup: (WebView) -> Unit, private
         val c = queue.removeFirst()
         inFlight = c
         main.postDelayed(timeout, TIMEOUT_MS)
-        Log.i(TAG, "call ${c.id} ${c.spec.optString("name").ifEmpty { c.spec.optString("path").substringBefore('?') }}")
+        Log.i(TAG, "call ${c.id} ${c.spec.optString("name").ifEmpty { c.spec.optString("appid").substringAfterLast('.') }.ifEmpty { c.spec.optString("path").substringBefore('?') }}")
         web.evaluateJavascript("(function(){try{return IgApi.run(${c.id}," + c.spec.toString() + ")}catch(e){return false}})()") { r ->
             if (r != "true" && inFlight === c) finish(c, null, bad = true)
         }
@@ -257,7 +307,7 @@ class IgApi(context: Context, host: ViewGroup, setup: (WebView) -> Unit, private
                 c.done(null)
                 refuse(if (status == -1) "refused" else "http $status")
             }
-            status != 200 -> finish(c, null, bad = !c.write)
+            status != 200 -> finish(c, null, bad = !c.write && !c.soft)
             else -> io.execute {
                 val (value, bad) = try {
                     Pair(c.parse(body), false)
@@ -275,7 +325,7 @@ class IgApi(context: Context, host: ViewGroup, setup: (WebView) -> Unit, private
                             refuse("login required")
                         }
                     } else {
-                        finish(c, value, bad)
+                        finish(c, value, bad && !c.soft)
                     }
                 }
             }
@@ -317,6 +367,7 @@ class IgApi(context: Context, host: ViewGroup, setup: (WebView) -> Unit, private
         private const val GAP_MS = 400L
         private const val MAX_QUEUE = 8
         private const val MAX_BAD_IN_ROW = 2
+        private const val LIKED_CHUNK = 3
         private const val MAX_BODY = 8_000_000
         private val PK = Regex("^[0-9]{1,30}$")
 

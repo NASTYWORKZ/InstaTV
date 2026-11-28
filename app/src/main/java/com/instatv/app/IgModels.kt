@@ -44,5 +44,11 @@ data class Comment(
 /** A saved collection; [all] = the automatic "All posts" collection. */
 data class IgCollection(val id: String, val name: String, val cover: String?, val count: Int, val all: Boolean)
 
+/** A liked post from "Your activity" → Likes ([video]: media_type 2); its media is read separately. */
+data class LikedRef(val pk: String, val code: String, val video: Boolean)
+
+/** One page of liked posts; [next] = params of the site's liked_next action (JSON), null at the end. */
+data class LikedList(val refs: List<LikedRef>, val next: String?)
+
 /** One page of a paginated list; [cursor] continues it when [hasMore]. */
 data class Page<T>(val items: List<T>, val cursor: String?, val hasMore: Boolean)

@@ -31,7 +31,8 @@
       var t = {
         dtsg: g(/"DTSGInitialData",\[\],\{"token":"([^"]+)"/),
         lsd: g(/"LSD",\[\],\{"token":"([^"]+)"/),
-        app: g(/"X-IG-App-ID":"(\d+)"/) || APP
+        app: g(/"X-IG-App-ID":"(\d+)"/) || APP,
+        bkv: g(/"WebBloksVersioningID",\[\],\{"versioningID":"([0-9a-f]{16,128})"/)   // Bloks version, optional
       };
       if (!t.dtsg || !t.lsd) throw refused('no tokens');   // logged out pages carry none
       tok = t;
@@ -88,6 +89,27 @@
     });
   }
 
+  // Bloks screens / actions (POST /async/wbloks/fetch/), as the site's "Your activity" pages send them.
+  function bloks(spec) {
+    return tokens().then(function (t) {
+      var jz = 0;
+      for (var i = 0; i < t.dtsg.length; i++) jz += t.dtsg.charCodeAt(i);
+      var b = new URLSearchParams({
+        __d: 'www', __user: '0', __a: '1', __comet_req: '7',
+        fb_dtsg: t.dtsg, jazoest: '2' + jz, lsd: t.lsd, params: JSON.stringify(spec.params || {})
+      });
+      var q = '?appid=' + encodeURIComponent(spec.appid) + '&type=' + (spec.type === 'action' ? 'action' : 'app') +
+        (t.bkv ? '&__bkv=' + t.bkv : '');
+      return fetch('/async/wbloks/fetch/' + q, {
+        method: 'POST',
+        credentials: 'include',
+        referrer: 'https://www.instagram.com/your_activity/interactions/likes/',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-FB-LSD': t.lsd, 'X-ASBD-ID': ASBD },
+        body: b.toString()
+      });
+    });
+  }
+
   function send(id, status, url, redirected, body) {
     try { InstaTVApi.reply(id, status, String(url || ''), !!redirected, String(body || '')); } catch (e) {}
   }
@@ -95,7 +117,7 @@
   window.IgApi = {
     reset: function () { tok = null; return true; },   // tokens are read again on the next GraphQL call
     run: function (id, spec) {
-      var p = spec.kind === 'rest' ? rest(spec) : gql(spec);
+      var p = spec.kind === 'rest' ? rest(spec) : spec.kind === 'bloks' ? bloks(spec) : gql(spec);
       p.then(function (r) {
         if (loginUrl(r.url)) return send(id, -1, r.url, r.redirected, 'login');
         return r.text().then(function (t) { send(id, r.status, r.url, r.redirected, t); });

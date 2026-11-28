@@ -80,6 +80,45 @@ class IgParseTest {
         assertTrue(UrlPolicy.isMediaUrl(p.items[1].cover))
     }
 
+    @Test fun likedBloks() {
+        val l = IgParse.likedBloks(res("liked_next.json"))
+        assertEquals(9, l.refs.size)
+        assertEquals("1000000301705", l.refs[0].pk)           // "<pk>_<owner>" → pk
+        assertEquals("C1000000301767x", l.refs[0].code)
+        assertTrue(l.refs[0].video)
+        assertFalse(l.refs[1].video)                          // the photo (media_type 1) is not played
+        assertEquals(8, l.refs.count { it.video })
+        val next = org.json.JSONObject(l.next!!)
+        assertEquals("9", next.getString("page_size"))
+        assertTrue(next.getString("cursor").startsWith("CURSOR_"))
+        assertTrue(next.getString("activity_center_params").contains("\"initial_cursor\": \"INITIAL_CURSOR\""))
+        assertEquals(setOf("page_size", "activity_center_params", "cursor", "container_id", "element_id"), next.keys().asSequence().toSet())
+    }
+
+    @Test fun likedBloksEndAndErrors() {
+        val last = "for (;;);{\"payload\":{\"layout\":{\"bloks_payload\":{\"tree\":{\"x\":\"(a1, (b2, \\\"media_id\\\", \\\"media_code\\\", \\\"media_type\\\"), (b2, \\\"123_9\\\", \\\"Abc_12-x\\\", (c3, 2)))\"}}}}}"
+        val l = IgParse.likedBloks(last)
+        assertEquals(listOf(LikedRef("123", "Abc_12-x", true)), l.refs)
+        assertNull(l.next)
+        for (body in listOf("for (;;);{\"error\":1357001,\"errorSummary\":\"x\"}", "<html>", "for (;;);{\"payload\":{\"layout\":{}}}")) {
+            try {
+                IgParse.likedBloks(body)
+                fail("accepted: $body")
+            } catch (e: IgParse.BadResponse) { /* expected */ }
+        }
+    }
+
+    @Test fun likedInfo() {
+        val media = org.json.JSONObject(res("saved_posts.json")).getJSONArray("items").getJSONObject(0).getJSONObject("media")
+        media.remove("has_liked")
+        val body = org.json.JSONObject().put("items", org.json.JSONArray().put(media)).put("num_results", 1)
+            .put("more_available", false).put("status", "ok").toString()
+        val r = IgParse.likedInfo(body)!!
+        assertTrue(r.liked)                                   // a liked item reads "Liked" even without has_liked
+        assertEquals(22058L, r.durationMs)
+        assertNull(IgParse.likedInfo("{\"items\":[{\"pk\":\"123\",\"code\":\"Abc_12-x\",\"media_type\":1}],\"status\":\"ok\"}"))
+    }
+
     @Test fun badResponsesThrow() {
         for (body in listOf("", "<!DOCTYPE html><html>", "{\"data\":{}}", "{\"require_login\":true}",
             "{\"message\":\"checkpoint_required\",\"status\":\"fail\"}", "{\"items\": 3}")) {

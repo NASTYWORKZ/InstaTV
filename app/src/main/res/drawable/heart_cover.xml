@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Cover of the menu's "Liked" card until the first liked item's thumbnail is known. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="96dp" android:height="128dp" android:viewportWidth="96" android:viewportHeight="128">
+    <path android:pathData="M0,0h96v128h-96z"><aapt:attr name="android:fillColor"><gradient android:type="linear" android:startX="0" android:startY="128" android:endX="96" android:endY="0"><item android:offset="0" android:color="#FFFA7E1E"/><item android:offset="0.5" android:color="#FFD62976"/><item android:offset="1" android:color="#FF962FBF"/></gradient></aapt:attr></path>
+    <path android:fillColor="#FFFFFFFF" android:pathData="M48,86c-1,0 -2,-0.4 -2.8,-1.1C33,74.4 22,65 22,53.5C22,45.5 28,40 35,40c5.2,0 9.6,2.8 13,7.6C51.4,42.8 55.8,40 61,40c7,0 13,5.5 13,13.5C74,65 63,74.4 50.8,84.9C50,85.6 49,86 48,86z"/>
+</vector>
