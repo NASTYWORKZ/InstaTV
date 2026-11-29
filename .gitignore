@@ -4,3 +4,6 @@ local.properties
 *.apk
 .idea/
 .superpowers/
+keystore.properties
+*.jks
+*.keystore
