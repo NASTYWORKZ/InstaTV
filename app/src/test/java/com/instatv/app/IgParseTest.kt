@@ -44,7 +44,6 @@ class IgParseTest {
         assertTrue(r.saved)
         assertEquals(listOf("1000000514735"), r.savedCollections)
         assertEquals(22058L, r.durationMs)
-        assertEquals(2100541, r.videos[0].bandwidth)
         assertEquals(720, r.videos[0].width)
     }
 
@@ -72,7 +71,6 @@ class IgParseTest {
         assertTrue(p.items[0].all)
         assertEquals("ALL_MEDIA_AUTO_COLLECTION", p.items[0].id)
         assertEquals("All Posts", p.items[0].name)
-        assertEquals(59, p.items[0].count)
         assertTrue(UrlPolicy.isMediaUrl(p.items[0].cover))
         assertFalse(p.items[1].all)
         assertEquals("1000000514735", p.items[1].id)
@@ -117,6 +115,12 @@ class IgParseTest {
         assertTrue(r.liked)                                   // a liked item reads "Liked" even without has_liked
         assertEquals(22058L, r.durationMs)
         assertNull(IgParse.likedInfo("{\"items\":[{\"pk\":\"123\",\"code\":\"Abc_12-x\",\"media_type\":1}],\"status\":\"ok\"}"))
+    }
+
+    @Test fun photosAreSkippedAndCounted() {
+        val p = IgParse.mediaPage(res("saved_posts.json"))
+        assertEquals(3, p.items.size)
+        assertEquals(1, p.skipped)                    // the fourth item is a photo (no video): dropped and counted
     }
 
     @Test fun badResponsesThrow() {

@@ -44,6 +44,7 @@ class AmbientController(
     private var lastSample = 0L
     private var lastFrame = 0L
     private var holdUntil = 0L
+    private var resting = false   // the last step settled: the tick only samples or polls until woken
 
     init {
         left.setImageBitmap(leftBmp)
@@ -59,7 +60,8 @@ class AmbientController(
                 main.postDelayed(this, frameMs)
                 return
             }
-            if (shouldRun()) {
+            val active = shouldRun()
+            if (active) {
                 if (now - lastSample >= sampleMs) {
                     lastSample = now
                     capture()
@@ -67,10 +69,13 @@ class AmbientController(
             } else {
                 glow.setTargetsBlack()
             }
-            val dt = if (lastFrame == 0L) frameMs else now - lastFrame
+            // after a rest, one frame rather than the whole rest, so the ease never jumps
+            val dt = if (lastFrame == 0L || resting) frameMs else now - lastFrame
             lastFrame = now
-            if (glow.step(dt)) render()
-            main.postDelayed(this, frameMs)
+            val moving = glow.step(dt)
+            if (moving) render()
+            resting = !moving
+            main.postDelayed(this, AmbientGlow.tickDelay(moving, active, frameMs, sampleMs, IDLE_MS))
         }
     }
 
@@ -78,6 +83,7 @@ class AmbientController(
         if (running) return
         running = true
         lastFrame = 0L
+        resting = false
         main.post(tick)
     }
 
@@ -100,6 +106,11 @@ class AmbientController(
             if (running && result == PixelCopy.SUCCESS) {
                 sample.getPixels(samplePixels, 0, SAMPLE_W, 0, 0, SAMPLE_W, SAMPLE_H)
                 glow.setTargets(samplePixels, SAMPLE_W, SAMPLE_H)
+                if (resting) {   // wake the resting tick: the new targets ease in from one frame later
+                    lastFrame = SystemClock.uptimeMillis()
+                    main.removeCallbacks(tick)
+                    main.postDelayed(tick, frameMs)
+                }
             }
         }
         val sv = surface()
@@ -129,5 +140,6 @@ class AmbientController(
         const val FRAME_MS = 50L
         const val LIGHT_SAMPLE_MS = 1000L
         const val LIGHT_FRAME_MS = 100L
+        const val IDLE_MS = 500L   // settled and off a video: only polls for one to appear
     }
 }
