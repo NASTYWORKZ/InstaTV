@@ -147,21 +147,16 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
         )
         setState(UiState())
         showHint()
-        // Native mode once a session exists (cookie name only, never its value); else Instagram's own login page.
-        if (wantNative() && IgApi.hasSession()) {
+        // Native player once a session exists (cookie name only, never its value); else Instagram's own login page.
+        if (IgApi.hasSession()) {
             enterNative()
         } else {
-            autoNative = wantNative()
+            autoNative = true
             enterWeb()
         }
     }
 
     // ---- modes ----
-
-    private fun wantNative(): Boolean = getPreferences(MODE_PRIVATE).getString(PREF_PLAYER, PLAYER_NATIVE) == PLAYER_NATIVE
-
-    private fun setWantNative(on: Boolean) =
-        getPreferences(MODE_PRIVATE).edit().putString(PREF_PLAYER, if (on) PLAYER_NATIVE else PLAYER_WEB).apply()
 
     private fun enterNative() {
         if (state.pointer) setPointer(false)
@@ -198,28 +193,22 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
         web.loadUrl(url)
     }
 
-    /** Menu row "Player: ...": switch and remember. */
-    private fun togglePlayer() {
-        closePanel()
-        if (mode == Mode.NATIVE) {
-            setWantNative(false)
-            enterWeb()
-        } else if (!IgApi.hasSession()) {
-            showToast(getString(R.string.toast_login_first))
-        } else {
-            setWantNative(true)
-            enterNative()
-        }
-    }
-
     // ---- IgApi.Listener / NativeMode.Ui ----
 
+    /**
+     * [hard]: true when Instagram refused us, false when replies were unusable (both from [IgApi]).
+     * Both move to the web page; the flag is not read any more.
+     */
     override fun onApiRefused(hard: Boolean) {
         showToast(getString(R.string.toast_refused))
-        if (hard) setWantNative(false)   // real refusal only: stays in web mode until switched back from the menu
         if (mode == Mode.NATIVE || searchFromNative) {
             searchFromNative = false
             enterWeb()
+            // The web page for the rest of this run; the next launch tries the native player again.
+            // Logged out (no session cookie): back to native as soon as the user has logged in.
+            // With a session still there (rate limit, checkpoint) it must NOT go back by itself:
+            // native would be refused again at once, in a loop.
+            autoNative = !IgApi.hasSession()
         }
     }
 
@@ -673,7 +662,6 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
         if (mode == Mode.NATIVE && n != null) {
             rows.add(PanelAdapter.Row(getString(R.string.menu_liked), key = ROW_LIKED, thumb = n.likedCover, card = true, icon = R.drawable.heart_cover))
         }
-        rows.add(PanelAdapter.Row(getString(if (mode == Mode.NATIVE) R.string.menu_player_native else R.string.menu_player_web), key = ROW_PLAYER))
         rows.add(PanelAdapter.Row(getString(R.string.menu_collections), header = true))
         if (mode == Mode.NATIVE && n != null) {
             val ic = n.collections
@@ -727,7 +715,6 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
                     enterWeb(SEARCH_URL)
                     setPointer(true)
                 }
-                key == ROW_PLAYER -> togglePlayer()
                 key == ROW_LIKED -> {
                     showToast(getString(R.string.toast_loading_likes))
                     n.playLiked { result ->
@@ -755,7 +742,6 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
             return
         }
         when (val key = row.key) {
-            ROW_PLAYER -> togglePlayer()
             ROW_REELS -> {
                 stopPlaylist()
                 closePanel()
@@ -1022,11 +1008,7 @@ class MainActivity : AppCompatActivity(), PageBridge.Listener, BackgroundPage.Li
         const val ROW_SEARCH = "row:search"
         const val ROW_RETRY = "row:retry"
         const val ROW_LIKED = "row:liked"
-        const val ROW_PLAYER = "row:player"
         const val IG_COLLECTION_KEY = "igc:"
-        const val PREF_PLAYER = "player"
-        const val PLAYER_NATIVE = "native"
-        const val PLAYER_WEB = "web"
         const val SEARCH_URL = "https://www.instagram.com/explore/search/"
         const val AUTO_FETCH_DELAY_MS = 4000L
         const val MIN_ADVANCE_GAP_MS = 2500L
