@@ -102,6 +102,14 @@ class AmbientGlow {
         const val OUT_W = 32
         const val OUT_H = 32
 
+        /** Delay to the next tick: every frame while the glow moves, else only as often as there is work. */
+        fun tickDelay(moving: Boolean, active: Boolean, frameMs: Long, sampleMs: Long, idleMs: Long): Long =
+            when {
+                moving -> frameMs
+                active -> sampleMs
+                else -> idleMs
+            }
+
         private fun smooth(t: Float): Float {
             val x = t.coerceIn(0f, 1f)
             return x * x * (3f - 2f * x)

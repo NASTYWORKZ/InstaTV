@@ -1,7 +1,7 @@
 // InstaTV page layer. Injected on every page load and in-page navigation (idempotent).
 // Contract: window.InstaTV = { act(name) -> boolean, comments(), collections(), playlist() }.
-// The three reply functions answer through InstaTVNative.post(kind, json). Every exported
-// function returns false instead of throwing.
+// The three reply functions answer through InstaTVNative.postMessage (InstaTVNative.post on old
+// WebViews). Every exported function returns false instead of throwing.
 (function () {
   'use strict';
 
@@ -17,7 +17,6 @@
     saved: 'svg[aria-label="Remove"]',
     comment: 'svg[aria-label="Comment"]',
     close: 'svg[aria-label="Close"], [aria-label="Close"]',
-    mute: '[aria-label*="udio"]',
     searchLink: 'a[href="/explore/search/"]',
     exploreLink: 'a[href="/explore/"]',
     reelsLink: 'a[href="/reels/"]',
@@ -78,7 +77,10 @@
 
   // ---- helpers ----
   function post(kind, data) {
-    try { InstaTVNative.post(kind, JSON.stringify(data)); } catch (e) {}
+    try {
+      if (InstaTVNative.postMessage) InstaTVNative.postMessage(JSON.stringify({ k: kind, d: JSON.stringify(data) }));
+      else InstaTVNative.post(kind, JSON.stringify(data));
+    } catch (e) {}
   }
   function all(sel, root) {
     try { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); } catch (e) { return []; }
@@ -216,12 +218,6 @@
     });
   }
   function onMediaEvent() { try { if (!audioSettled()) keepAudio(); } catch (e) {} }
-
-  function findByText(re, root) {
-    return all(SEL.clickable, root).filter(function (b) {
-      return re.test(text(b)) || re.test(b.getAttribute('aria-label') || '');
-    })[0] || null;
-  }
 
   function topDialog() {
     var ds = all(SEL.dialog).filter(function (d) {
@@ -553,12 +549,6 @@
       return true;
     },
     like: function () { return click(inCurrentReel(SEL.like)); },
-    save: function () {
-      var el = inCurrentReel(SEL.save);
-      // Already saved: clicking would remove it, so leave it to pointer mode.
-      if (el && el.matches && el.matches(SEL.saved)) return false;
-      return click(el);
-    },
     openComments: function () {
       var el = inCurrentReel(SEL.comment);
       if (!el) return false;
@@ -589,24 +579,10 @@
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
       return true;
     },
-    goReels: function () {
-      var a = document.querySelector(SEL.reelsLink);
-      if (a) return click(a);
-      location.assign('/reels/');
-      return true;
-    },
     goSearch: function () {
       var a = document.querySelector(SEL.searchLink) || document.querySelector(SEL.exploreLink);
       if (a) return click(a);
       location.assign('/explore/');
-      return true;
-    },
-    mute: function () {
-      var el = inCurrentReel(SEL.mute);
-      if (el) return click(el);
-      var v = currentVideo();
-      if (!v) return false;
-      v.muted = !v.muted;
       return true;
     }
   };
@@ -627,8 +603,8 @@
     });
   }
   /**
-   * One video playing, it alone unmuted and at full volume: nothing for keepAudio to fix (it reads
-   * layout, which is slow while a reel change is in flight).
+   * Nothing playing, or one video playing and it alone unmuted at full volume: nothing for keepAudio to
+   * fix (it reads layout, which is slow while a reel change is in flight).
    */
   function audioSettled() {
     var vs = document.getElementsByTagName('video'), loud = null, n = 0, playing = 0;
@@ -636,6 +612,8 @@
       if (!vs[i].muted) { n++; loud = vs[i]; }
       if (!vs[i].paused) playing++;
     }
+    // nothing is audible; the 'play' / 'playing' events call onMediaEvent when playback starts again
+    if (playing === 0) return true;
     return n === 1 && playing === 1 && !loud.paused && loud.volume >= 1;
   }
 
@@ -655,6 +633,7 @@
   // Cheap periodic upkeep; the layout-reading parts (currentVideo) run only when something is off.
   var tick = 0, scrollerTagged = null;
   setInterval(function () {
+    if (document.hidden) return;   // a page that is not shown needs no upkeep
     try {
       markPage();
       tick++;

@@ -48,7 +48,8 @@ class NativePlayer(
     interface Listener {
         fun onFirstFrame(reel: Reel)
         fun onEnded(reel: Reel)
-        fun onError(reel: Reel)
+        /** [expired]: the media server answered with a bad HTTP status (e.g. expired video URLs). */
+        fun onError(reel: Reel, expired: Boolean)
         fun onBuffering(buffering: Boolean)
         fun onPlaying(reel: Reel) {}
     }
@@ -58,6 +59,7 @@ class NativePlayer(
         var reel: Reel? = null
         var firstFrame = false
         var failed = false
+        var expired = false   // failed with a bad HTTP status
         var shownAt = 0L
 
         fun ensure(): ExoPlayer = player ?: buildPlayer().also {
@@ -70,6 +72,7 @@ class NativePlayer(
             reel = r
             firstFrame = false
             failed = false
+            expired = false
             val choice = Renditions.choose(r, lowEnd)
             if (choice == null) {
                 failed = true
@@ -99,6 +102,7 @@ class NativePlayer(
             reel = null
             firstFrame = false
             failed = false
+            expired = false
             player?.let {
                 it.playWhenReady = false
                 it.stop()
@@ -132,8 +136,9 @@ class NativePlayer(
         override fun onPlayerError(error: PlaybackException) {
             Log.w(TAG, "player error ${reel?.code}: ${error.errorCodeName}")
             failed = true
+            expired = error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS
             val r = reel ?: return
-            if (this === cur) listener.onError(r)
+            if (this === cur) listener.onError(r, expired)
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -160,8 +165,9 @@ class NativePlayer(
             host.keepScreenOn = v
         }
 
-    val current: Reel? get() = cur.reel
     val currentReady: Boolean get() = cur.firstFrame
+    /** The current reel could not be loaded (the player stays idle: [restart] does nothing). */
+    val currentFailed: Boolean get() = cur.failed || cur.player == null
     val surface: SurfaceView get() = cur.view
 
     init {
@@ -213,7 +219,7 @@ class NativePlayer(
         target.shownAt = SystemClock.uptimeMillis()
         val p = target.player
         if (target.failed || p == null) {
-            listener.onError(reel)
+            listener.onError(reel, target.failed && target.expired)
             return false
         }
         if (startMs > 0 || p.currentPosition > 0) p.seekTo(startMs)

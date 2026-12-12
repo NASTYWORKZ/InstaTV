@@ -33,7 +33,8 @@ import java.util.concurrent.Executors
 class IgApi(context: Context, host: ViewGroup, setup: (WebView) -> Unit, private val listener: Listener) {
 
     interface Listener {
-        fun onApiRefused()
+        /** hard: Instagram refused us (remembered); false: unusable replies, this session only. */
+        fun onApiRefused(hard: Boolean)
     }
 
     private class Call(
@@ -53,7 +54,7 @@ class IgApi(context: Context, host: ViewGroup, setup: (WebView) -> Unit, private
     private var inFlight: Call? = null
     private var nextId = 1
     private var ready = false
-    private var badInRow = 0
+    private val streak = BadStreak(MAX_BAD_IN_ROW)
     private var lastDone = 0L
     private var destroyed = false
     private val timeout = Runnable { inFlight?.let { finish(it, null, bad = true) } }
@@ -158,11 +159,19 @@ class IgApi(context: Context, host: ViewGroup, setup: (WebView) -> Unit, private
         }
         enqueue(spec, write = false, soft = true, parse = IgParse::likedBloks) { list: LikedList? ->
             if (list == null) return@enqueue cb(null)
-            likedChunk(list.refs.filter { it.video }.map { it.pk }, list.next, cb)
+            val videos = list.refs.filter { it.video }
+            likedChunk(videos.map { it.pk }, list.next, cb, skipped = list.refs.size - videos.size)
         }
     }
 
-    private fun likedChunk(pending: List<String>, next: String?, cb: (Page<Reel>?) -> Unit) {
+    /** One reel read again (fresh video URLs, e.g. after they expired), or null. Not marked liked. */
+    fun reelInfo(pk: String, cb: (Reel?) -> Unit) {
+        if (!PK.matches(pk)) return cb(null)
+        rest("/api/v1/media/$pk/info/", { IgParse.mediaPage(it).items.firstOrNull() }, cb, soft = true)
+    }
+
+    /** [skipped]: photos dropped from the reply this chunk starts (counted on its page only). */
+    private fun likedChunk(pending: List<String>, next: String?, cb: (Page<Reel>?) -> Unit, skipped: Int = 0) {
         val take = pending.take(LIKED_CHUNK)
         val left = pending.drop(LIKED_CHUNK)
         val out = ArrayList<Reel>()
@@ -170,7 +179,7 @@ class IgApi(context: Context, host: ViewGroup, setup: (WebView) -> Unit, private
             if (refused) return cb(null)
             val more = left.isNotEmpty() || next != null
             val c = JSONObject().put("pending", JSONArray(left)).put("next", next ?: "").toString()
-            cb(Page(out, if (more) c else null, more))
+            cb(Page(out, if (more) c else null, more, skipped))
         }
         fun step(i: Int) {
             if (i >= take.size) return finishChunk()
@@ -270,21 +279,20 @@ class IgApi(context: Context, host: ViewGroup, setup: (WebView) -> Unit, private
         inFlight = null
         lastDone = SystemClock.uptimeMillis()
         if (bad) {
-            badInRow++
             web.evaluateJavascript("(function(){try{return IgApi.reset()}catch(e){return false}})()", null)
-            if (badInRow >= MAX_BAD_IN_ROW) {
-                c.done(null)
-                refuse("unusable replies")
+            if (streak.bad()) {
+                refuse("unusable replies", hard = false, current = c)
                 return
             }
         } else if (result != null) {
-            badInRow = 0
+            streak.good()
         }
         c.done(result)
         pump()
     }
 
-    private fun refuse(reason: String) {
+    /** Stops every call for good: refused is set and the queue cleared before any callback runs. */
+    private fun refuse(reason: String, hard: Boolean, current: Call) {
         if (refused) return
         refused = true
         Log.w(TAG, "refused: $reason")
@@ -292,23 +300,20 @@ class IgApi(context: Context, host: ViewGroup, setup: (WebView) -> Unit, private
         val pending = queue.toList()
         queue.clear()
         inFlight = null
+        current.done(null)
         pending.forEach { it.done(null) }
-        listener.onApiRefused()
+        listener.onApiRefused(hard)
     }
 
     private fun onReply(id: Int, status: Int, url: String, redirected: Boolean, body: String) {
         val c = inFlight
         if (c == null || c.id != id) return
         Log.i(TAG, "reply $id status=$status len=${body.length}")
-        when {
-            status == -1 || status == 401 || status == 403 || status == 429 || isLoginUrl(url) -> {
-                main.removeCallbacks(timeout)
-                inFlight = null
-                c.done(null)
-                refuse(if (status == -1) "refused" else "http $status")
-            }
-            status != 200 -> finish(c, null, bad = !c.write && !c.soft)
-            else -> io.execute {
+        when (ApiBreaker.verdict(status, isLoginUrl(url), c.write, c.soft)) {
+            ApiBreaker.Verdict.REFUSE -> refuse(if (status == -1) "refused" else "http $status", hard = true, current = c)
+            ApiBreaker.Verdict.COUNT -> finish(c, null, bad = true)
+            ApiBreaker.Verdict.IGNORE -> finish(c, null, bad = false)
+            ApiBreaker.Verdict.PARSE -> io.execute {
                 val (value, bad) = try {
                     Pair(c.parse(body), false)
                 } catch (e: IgParse.BadResponse) {
@@ -317,12 +322,9 @@ class IgApi(context: Context, host: ViewGroup, setup: (WebView) -> Unit, private
                     Pair(null, true)
                 }
                 main.post {
-                    if (bad && (body.contains("\"require_login\":true") || body.contains("checkpoint_required"))) {
+                    if (ApiBreaker.loginRequired(body, parseFailed = bad, write = c.write, ok = value == true)) {
                         if (inFlight === c) {
-                            main.removeCallbacks(timeout)
-                            inFlight = null
-                            c.done(null)
-                            refuse("login required")
+                            refuse("login required", hard = true, current = c)
                         }
                     } else {
                         finish(c, value, bad && !c.soft)

@@ -85,6 +85,7 @@ class PanelAdapter(private val onClick: (Row) -> Unit = {}) :
             ImageLoader.load(holder.thumb, row.thumb, hideUntilLoaded = false)
             if (row.icon != 0) holder.thumb.setImageResource(row.icon)   // replaced if the thumb loads
         } else {
+            ImageLoader.cancel(holder.thumb)   // the holder may still have a card's download running
             holder.thumb.tag = null
             holder.thumb.visibility = View.GONE
         }
@@ -97,5 +98,11 @@ class PanelAdapter(private val onClick: (Row) -> Unit = {}) :
         }
         root.importantForAccessibility =
             if (row.header) View.IMPORTANT_FOR_ACCESSIBILITY_NO else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+    }
+
+    override fun onViewRecycled(holder: Holder) {
+        ImageLoader.cancel(holder.thumb)   // the row is gone, so are its downloads
+        ImageLoader.cancel(holder.media)
+        super.onViewRecycled(holder)
     }
 }

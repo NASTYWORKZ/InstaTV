@@ -41,6 +41,7 @@ object IgParse {
         }
         val info = conn.optJSONObject("page_info")
         val cursor = info?.let { str(it, "end_cursor") }?.takeIf { CURSOR.matches(it) }
+        // No skipped count here: the feed never ends, so only pages with nothing new may stop a repeating feed.
         return Page(out, cursor, info?.optBoolean("has_next_page", false) == true && cursor != null)
     }
 
@@ -49,12 +50,14 @@ object IgParse {
         val o = obj(body)
         val items = o.optJSONArray("items") ?: throw BadResponse("no items")
         val out = ArrayList<Reel>()
+        var skipped = 0
         for (i in 0 until minOf(items.length(), MAX_PAGE)) {
             val it = items.optJSONObject(i) ?: continue
-            reel(it.optJSONObject("media") ?: it)?.let { r -> out.add(r) }
+            val r = reel(it.optJSONObject("media") ?: it)
+            if (r != null) out.add(r) else skipped++
         }
         val cursor = str(o, "next_max_id")?.takeIf { CURSOR.matches(it) }
-        return Page(out, cursor, o.optBoolean("more_available", false) && cursor != null)
+        return Page(out, cursor, o.optBoolean("more_available", false) && cursor != null, skipped)
     }
 
     /**
@@ -185,7 +188,7 @@ object IgParse {
             for (i in 0 until minOf(arr.length(), 12)) {
                 val v = arr.optJSONObject(i) ?: continue
                 val url = str(v, "url")?.takeIf { UrlPolicy.isMediaUrl(it) } ?: continue
-                if (seen.add(url)) videos.add(Video(url, v.optInt("width", 0), v.optInt("height", 0), v.optInt("bandwidth", 0)))
+                if (seen.add(url)) videos.add(Video(url, v.optInt("width", 0), v.optInt("height", 0)))
             }
         }
         val dash = str(m, "video_dash_manifest")?.takeIf { it.length in 100..200_000 && it.contains("<MPD") }
@@ -221,7 +224,6 @@ object IgParse {
             trackingToken = token(m, "organic_tracking_token"),
             loggingToken = token(m, "logging_info_token"),
             inventorySource = token(m, "inventory_source"),
-            commentsDisabled = m.optBoolean("comments_disabled", false),
         )
     }
 
@@ -269,7 +271,7 @@ object IgParse {
             if (name.isEmpty()) continue
             val cover = n.optJSONObject("cover_media")?.let { firstImage(it) }
                 ?: n.optJSONArray("cover_media_list")?.optJSONObject(0)?.let { firstImage(it) }
-            out.add(IgCollection(id, name, cover, n.optInt("collection_media_count", 0), all))
+            out.add(IgCollection(id, name, cover, all))
         }
         val info = conn.optJSONObject("page_info")
         val cursor = info?.let { str(it, "end_cursor") }?.takeIf { CURSOR.matches(it) }

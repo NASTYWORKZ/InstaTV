@@ -1,6 +1,7 @@
 package com.instatv.app
 
 import java.net.URI
+import org.json.JSONObject
 
 /** Pure URL checks, kept free of android.* so they run in JVM unit tests. */
 object UrlPolicy {
@@ -40,9 +41,6 @@ object UrlPolicy {
     /** Reels feed, a single reel or a post: pages that show a playing video. */
     fun isVideoPage(url: String?): Boolean = path(url)?.let { VIDEO_PATH.containsMatchIn(it) } ?: false
 
-    /** The user's own saved page root, https://www.instagram.com/<user>/saved/ (lists collections). */
-    fun isSavedRoot(url: String?): Boolean = path(url)?.let { SAVED_ROOT.matches(it) } ?: false
-
     /** Images shown natively (comment GIFs, collection covers): https on Instagram / Facebook / Giphy CDNs. */
     fun isMediaUrl(url: String?): Boolean {
         if (url.isNullOrEmpty() || url.length > 4096) return false
@@ -70,6 +68,19 @@ object UrlPolicy {
     /** The Reels feed (https://www.instagram.com/reels/ or /reels/<id>/). */
     fun isReelsFeed(url: String?): Boolean = path(url)?.startsWith("/reels/") ?: false
 
+    /** Page message from inject.js, {"k": kind, "d": json}: both must be strings and [json] at most [maxJsonChars]. */
+    fun unpackPageMessage(message: String?, maxJsonChars: Int): Pair<String, String>? {
+        if (message == null) return null
+        return try {
+            val o = JSONObject(message)
+            val kind = o.opt("k") as? String
+            val json = o.opt("d") as? String
+            if (kind == null || json == null || json.length > maxJsonChars) null else Pair(kind, json)
+        } catch (e: Exception) {
+            null
+        }
+    }
+
     private fun path(url: String?): String? {
         if (!isInstagramContentUrl(url)) return null
         return try {
@@ -80,5 +91,4 @@ object UrlPolicy {
     }
 
     private val VIDEO_PATH = Regex("^/(reels?|p)/")
-    private val SAVED_ROOT = Regex("^/[A-Za-z0-9._]{1,30}/saved/?$")
 }

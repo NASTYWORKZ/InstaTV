@@ -4,6 +4,8 @@ import android.os.Handler
 import android.os.Looper
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -42,9 +44,22 @@ class PageBridge(private val webView: WebView, private val listener: Listener) {
     private val main = Handler(Looper.getMainLooper())
     private val css: String by lazy { asset("inject.css") }
     private val script: String by lazy { asset("inject.js") }
+    private val nativeBridge = Native()
 
     init {
-        webView.addJavascriptInterface(Native(), "InstaTVNative")
+        // With web message listeners, window.InstaTVNative exists only in frames at https://www.instagram.com
+        // (the host UrlPolicy accepts), and only top-frame messages are taken. Older WebViews keep the
+        // JavascriptInterface, which every frame (cross-origin iframes too) can call.
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            val origins = setOf("https://www.instagram.com")
+            WebViewCompat.addWebMessageListener(webView, "InstaTVNative", origins) { _, message, _, isMainFrame, _ ->
+                if (!isMainFrame) return@addWebMessageListener
+                val (kind, json) = UrlPolicy.unpackPageMessage(message.data, MAX_JSON_CHARS) ?: return@addWebMessageListener
+                nativeBridge.post(kind, json)
+            }
+        } else {
+            webView.addJavascriptInterface(nativeBridge, "InstaTVNative")
+        }
     }
 
     /**
@@ -103,7 +118,7 @@ class PageBridge(private val webView: WebView, private val listener: Listener) {
     fun requestCollections() = request("collections")
     fun requestPlaylist() = request("playlist")
 
-    /** The reply comes later through InstaTVNative.post; an explicit false return means it could not start. */
+    /** The reply comes later through InstaTVNative (see init); an explicit false return means it could not start. */
     private fun request(fn: String) {
         val js = "(function(){try{return window.InstaTV ? InstaTV.$fn() !== false : false}" +
             "catch(e){return false}})()"
@@ -115,9 +130,9 @@ class PageBridge(private val webView: WebView, private val listener: Listener) {
     private fun asset(name: String): String =
         webView.context.assets.open(name).bufferedReader().use { it.readText() }
 
-    /** Public so WebView's JavaScript bridge can reflect on it; only [post] is exposed to the page. */
+    /** Public so WebView's JavaScript bridge can reflect on it. Only the fallback bridge (see init) exposes [post]. */
     inner class Native {
-        /** Called on a WebView binder thread with page-controlled data. */
+        /** Page-controlled data: on a binder thread via the fallback bridge, on the UI thread via the listener. */
         @JavascriptInterface
         fun post(kind: String?, json: String?) {
             if (kind == null || json == null || json.length > MAX_JSON_CHARS) return
@@ -146,8 +161,8 @@ class PageBridge(private val webView: WebView, private val listener: Listener) {
             "!document.getElementById('instatv-css'))return false;return InstaTV.mark()===true}catch(e){return false}})()"
 
         val ACTIONS = setOf(
-            "next", "prev", "togglePlay", "like", "save",
-            "openComments", "closeOverlay", "goReels", "goSearch", "mute",
+            "next", "prev", "togglePlay", "like",
+            "openComments", "closeOverlay", "goSearch",
         )
         const val MAX_COMMENTS = 50
         const val MAX_COLLECTIONS = 100
@@ -163,9 +178,7 @@ class PageBridge(private val webView: WebView, private val listener: Listener) {
             "save" -> "Save"
             "openComments", "comments" -> "comments"
             "closeOverlay" -> "Close"
-            "goReels" -> "Reels"
             "goSearch" -> "Search"
-            "mute" -> "Mute"
             "collections" -> "collections"
             "likeComment" -> "that comment's Like"
             "playlist" -> "saved reels"
