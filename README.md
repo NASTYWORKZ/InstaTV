@@ -34,18 +34,24 @@ Open **Left → Settings** and press OK on a setting to cycle through its choice
 
 Works on Android TV / Google TV 7.1 or newer and Fire TV (Fire OS 6 or newer). There's one APK for all of them.
 
-1. Download `InstaTV-1.2.1.apk` from the [latest release](../../releases/latest).
+1. Download `InstaTV-1.2.2.apk` from the [latest release](../../releases/latest).
 2. Sideload it:
    - **Fire TV:** install the *Downloader* app, turn on *Settings → My Fire TV → Developer options → Install unknown apps* for Downloader, then open the APK's download link in Downloader.
    - **Android / Google TV:** use *Downloader*, *Send Files to TV*, or a file manager, and allow installs from that app when asked.
-   - **From a computer:** turn on network debugging on the TV, then run `adb connect <tv-ip>:5555` and `adb install -r InstaTV-1.2.1.apk`.
+   - **From a computer:** turn on network debugging on the TV, then run `adb connect <tv-ip>:5555` and `adb install -r InstaTV-1.2.2.apk`.
 3. Open InstaTV and log in on Instagram's own login page. Use the on-screen pointer to select the fields and type with the TV keyboard. If your phone works as a remote for the TV (the Google TV or Fire TV app), you can type with your phone instead.
 
-You only log in once; the session is kept on the TV.
+If you usually sign in through Facebook, press **Menu** on the login screen for a QR code that opens Instagram's password recovery page on your phone. The code does not transfer your login. Instagram may also ask for a verification code.
+
+## Switching profiles
+
+Open **Left > Switch profile**. Choose another account if Instagram lists it. If it only shows your current account, select **Add another profile** on a TV that supports separate browser profiles. Sign in with the second account's Instagram username instead of the shared email address. Press Back to return to the first profile if you cancel.
+
+InstaTV remembers the last TV profile you selected. Watch history is stored separately for each Instagram account. Anyone with access to the TV can use its signed-in profiles.
 
 ## Updating
 
-Install the public 1.2.1 APK manually once. For future versions, InstaTV checks the download against GitHub’s SHA-256 digest and verifies the app ID, version and signing certificate before opening the system installer. Allow installs from InstaTV if prompted, then confirm **Install**. On Fire TV, the permission may be under **My Fire TV → Developer options → Install unknown apps**.
+Public builds from 1.2.1 onward can download updates automatically. If you have an older version, install the latest public APK manually once. Before installation, InstaTV checks the download against GitHub’s SHA-256 digest and verifies the app ID, version and signing certificate before opening the system installer. Allow installs from InstaTV if prompted, then confirm **Install**. On Fire TV, the permission may be under **My Fire TV → Developer options → Install unknown apps**.
 
 To retry or update manually, open **Left → Settings → Check for updates** (shown as **Install** when a newer version is known). Development builds only check for releases. Their signing key differs from the public APK, so switching requires uninstalling the development build, which clears local data and signs you out.
 
@@ -61,7 +67,7 @@ To retry or update manually, open **Left → Settings → Check for updates** (s
 
 - InstaTV depends on how Instagram's website works today. When Instagram changes its site, parts may stop working until the app is updated. If Instagram declines access, playback stops and the app offers recovery options.
 - Only the first 24 collections are listed.
-- Posting, Stories, DMs and multiple accounts aren't supported.
+- Posting, Stories and DMs aren't supported. The TV can save two independent sign-ins on supported WebViews. Instagram may list different linked accounts on your phone.
 - Playback is native only. Instagram’s own sign-in page is used for authentication.
 
 ## Building from source

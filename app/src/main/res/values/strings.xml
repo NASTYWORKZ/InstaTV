@@ -1,10 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="recovery_qr">Scan to open Instagram password recovery</string>
+    <string name="login_help">Facebook sign-in is unavailable here. Scan with your phone to open Instagram’s password recovery page.\n\nThen sign in on the TV with your Instagram username and password. Scanning does not link your phone.</string>
     <string name="app_name">InstaTV</string>
 
     <string name="legend_none">"▲ ▼ Reels    ◀ Menu    ▶ Comments\nOK Pause    2× OK Like    Hold OK Seek"</string>
     <string name="legend_panel">"▲ ▼ Move    OK Select    Back Close"</string>
-    <string name="legend_pointer">"◀ ▲ ▼ ▶ Move    OK Click\nBack Exit pointer"</string>
+    <string name="legend_pointer">"◀ ▲ ▼ ▶ Move    OK Click\nMenu Sign-in help    Back Exit pointer"</string>
 
     <string name="toast_not_found">Couldn\'t find %1$s, try pointer mode (hold OK)</string>
 

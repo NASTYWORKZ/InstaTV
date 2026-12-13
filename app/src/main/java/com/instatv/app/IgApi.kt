@@ -8,7 +8,6 @@ import android.os.SystemClock
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup
-import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceError
@@ -625,12 +624,6 @@ class IgApi(
         const val DOC_COMMENT_LIKE = "25746541371686622"
         const val DOC_COMMENT_UNLIKE = "26466515576331833"
         private const val DOC_SEARCH = "27706427925724183"
-
-        private val SESSION = Regex("(?:^|;\\s*)sessionid=[^;\\s]")
-
-        /** A session cookie exists (its value is never read out or logged). */
-        fun hasSession(): Boolean =
-            CookieManager.getInstance().getCookie("https://www.instagram.com")?.let { SESSION.containsMatchIn(it) } == true
 
         fun isLoginUrl(url: String?): Boolean = ApiBreaker.refusalForUrl(url) != null
     }
