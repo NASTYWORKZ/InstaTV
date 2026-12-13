@@ -15,6 +15,7 @@ class CommentsPanel(
     private val isOpen: () -> Boolean,
     private val picking: () -> Boolean,
     private val renderButtons: (Reel) -> Unit,
+    private val captionFits: () -> Boolean,
     /** OK on comment row [index]. */
     onComment: (Int) -> Unit,
 ) {
@@ -40,25 +41,6 @@ class CommentsPanel(
         empty.visibility = if (isEmpty) View.VISIBLE else View.GONE
     }
 
-    // ---- web mode ----
-
-    fun showWeb(items: List<PageBridge.Comment>) {
-        if (!isOpen()) return
-        adapter.submit(
-            items.mapIndexed { i, c ->
-                if (!c.likeable) {
-                    // The caption: shown first and distinct, never likeable from here.
-                    PanelAdapter.Row(c.user.ifEmpty { " " } + "  ·  " + context.getString(R.string.caption), c.text, media = c.media, subtle = true)
-                } else {
-                    val heart = if (c.liked) "♥" else "♡"
-                    val title = (c.user.ifEmpty { " " }) + "   " + heart + (if (c.likes.isNotEmpty()) " " + c.likes else "")
-                    PanelAdapter.Row(title, c.text, key = COMMENT_KEY + i, media = c.media)
-                }
-            },
-        )
-        empty.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
-    }
-
     // ---- native mode ----
 
     fun openNative(n: NativeMode) {
@@ -76,7 +58,7 @@ class CommentsPanel(
                 empty.setText(R.string.comments_failed)
                 return@loadComments
             }
-            nativeComments = list
+            nativeComments = list.filterNot { it.caption && it.text == reel.caption && captionFits() }
             android.util.Log.i("InstaTV-Native", "comments ${reel.code}: ${list.size} rows, caption=${list.any { it.caption }}, gifs=${list.count { it.media != null }}")
             renderNative()
         }

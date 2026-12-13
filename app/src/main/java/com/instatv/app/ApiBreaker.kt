@@ -1,27 +1,75 @@
 package com.instatv.app
 
+import org.json.JSONObject
+import java.net.URI
+
 /** The breaker's rule for one reply (JVM-testable). */
 object ApiBreaker {
-    enum class Verdict { REFUSE, PARSE, COUNT, IGNORE }
+    enum class Verdict { REFUSE, PARSE, RETRY, COUNT, IGNORE }
+    enum class Refusal { LOGIN_REQUIRED, CHALLENGE_REQUIRED, RATE_LIMITED, FORBIDDEN, UNUSABLE_REPLIES }
 
-    /** Refusal (401/403/429, the page's -1, a login URL) | 200 | failure not counted (status <= 0, write, soft) | counted. */
+    // The token page loaded successfully, but its expected bootstrap fields were absent.
+    const val TOKENS_UNAVAILABLE = -2
+
     fun verdict(status: Int, loginUrl: Boolean, write: Boolean, soft: Boolean): Verdict = when {
-        status == -1 || status == 401 || status == 403 || status == 429 || loginUrl -> Verdict.REFUSE
+        loginUrl || refusalForStatus(status, soft) != null -> Verdict.REFUSE
         status == 200 -> Verdict.PARSE
-        status <= 0 || write || soft -> Verdict.IGNORE
+        status == 0 || status == 408 || status in 500..599 && status != 501 && status != 505 ->
+            if (write) Verdict.IGNORE else Verdict.RETRY
+        (status <= 0 && status != TOKENS_UNAVAILABLE) || !countsUnusable(write, soft) -> Verdict.IGNORE
         else -> Verdict.COUNT
     }
 
-    /** The body says a login or a checkpoint is required (the text markers Instagram sends). */
-    fun loginBody(body: String): Boolean =
-        body.contains("\"require_login\":true") || body.contains("checkpoint_required") || body.contains("login_required")
+    fun countsUnusable(write: Boolean, soft: Boolean): Boolean = !write && !soft
 
-    /**
-     * A parsed reply means login required: its body carries a login marker and either the parse threw, or it is a
-     * write that did not succeed. A successful write is never login-required, whatever its text says.
-     */
-    fun loginRequired(body: String, parseFailed: Boolean, write: Boolean, ok: Boolean): Boolean =
-        loginBody(body) && (parseFailed || (write && !ok))
+    /** The first dispatch consumes one attempt, even if the bridge disappears before it replies. */
+    fun canRetry(write: Boolean, attempts: Int): Boolean = !write && attempts == 1
+
+    fun refusalForStatus(status: Int, soft: Boolean): Refusal? = when {
+        status == 401 -> Refusal.LOGIN_REQUIRED
+        status == 429 -> Refusal.RATE_LIMITED
+        status == 403 && !soft -> Refusal.FORBIDDEN
+        else -> null
+    }
+
+    fun refusalForUrl(url: String?): Refusal? {
+        val uri = try { URI(url ?: return null) } catch (e: Exception) { return null }
+        val host = uri.host?.lowercase() ?: return null
+        if (uri.scheme != "https" || (host != "instagram.com" && !host.endsWith(".instagram.com"))) return null
+        val path = uri.path.orEmpty().trimEnd('/')
+        return when {
+            path == "/accounts/login" || path.startsWith("/accounts/login/") -> Refusal.LOGIN_REQUIRED
+            path == "/challenge" || path.startsWith("/challenge/") ||
+                path == "/checkpoint" || path.startsWith("/checkpoint/") -> Refusal.CHALLENGE_REQUIRED
+            else -> null
+        }
+    }
+
+    /** Inspect the error envelope so captions, usernames and other data cannot look like a refusal. */
+    fun refusalForBody(body: String): Refusal? {
+        val json = body.trimStart().removePrefix("for (;;);").trimStart()
+        if (!json.startsWith('{')) return null
+        val root = try { JSONObject(json) } catch (e: Exception) { return null }
+        errorMarker(root)?.let { return it }
+        val errors = root.optJSONArray("errors") ?: return null
+        for (i in 0 until minOf(errors.length(), 16)) {
+            errors.optJSONObject(i)?.let { errorMarker(it) }?.let { return it }
+        }
+        return null
+    }
+
+    private fun errorMarker(error: JSONObject): Refusal? {
+        if (error.optBoolean("require_login", false)) return Refusal.LOGIN_REQUIRED
+        for (field in listOf("message", "error_type")) {
+            when (error.optString(field).trim().lowercase()) {
+                "login_required", "login required" -> return Refusal.LOGIN_REQUIRED
+                "checkpoint_required", "challenge_required" -> return Refusal.CHALLENGE_REQUIRED
+                "rate_limit_error", "rate_limit_exceeded", "please wait a few minutes before you try again." ->
+                    return Refusal.RATE_LIMITED
+            }
+        }
+        return null
+    }
 }
 
 /** Counted bad replies in a row; [limit] in a row trip the breaker. */

@@ -123,6 +123,31 @@ class IgParseTest {
         assertEquals(1, p.skipped)                    // the fourth item is a photo (no video): dropped and counted
     }
 
+    @Test fun accountSearchKeepsRankAndExactIdsAcrossWebShapes() {
+        val graphql = """{"data":{"xdt_api__v1__fbsearch__topsearch_connection":{"users":[
+            {"position":0,"user":{"pk":9007199254740993,"username":"example.co","full_name":" Example  Co "}},
+            {"position":1,"user":{"pk":"42","username":"second","full_name":null}},
+            {"position":2,"user":{"pk":"42","username":"repeat"}},
+            {"position":3,"user":{"pk":"43","username":"../../invalid"}},
+            {"position":4,"user":{"pk":2.5,"username":"invalid_id"}},
+            {"position":5,"hashtag":{"name":"example"}}
+        ]}}}"""
+        assertEquals(listOf(SearchUser("9007199254740993", "example.co", "Example Co"), SearchUser("42", "second", "")),
+            IgParse.searchUsers(graphql))
+        assertEquals(listOf(SearchUser("733", "another", "Another")), IgParse.searchUsers(
+            """{"status":"ok","users":[{"id": "opaque", "pk_id":"733","username":"another","full_name":"Another"}]}"""))
+    }
+
+    @Test fun emptyAccountSearchIsDistinctFromUnsupportedSearch() {
+        assertTrue(IgParse.searchUsers("""{"users":[],"status":"ok"}""").isEmpty())
+        for (body in listOf("""{"data":{}}""", """{"users":[],"status":"fail"}""", """{"users":null}""")) {
+            try {
+                IgParse.searchUsers(body)
+                fail("accepted $body")
+            } catch (e: IgParse.BadResponse) { /* expected */ }
+        }
+    }
+
     @Test fun badResponsesThrow() {
         for (body in listOf("", "<!DOCTYPE html><html>", "{\"data\":{}}", "{\"require_login\":true}",
             "{\"message\":\"checkpoint_required\",\"status\":\"fail\"}", "{\"items\": 3}")) {

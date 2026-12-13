@@ -1,8 +1,6 @@
 package com.instatv.app
 
-import android.app.Activity
 import android.graphics.Bitmap
-import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -10,28 +8,18 @@ import android.view.PixelCopy
 import android.view.SurfaceView
 import android.widget.ImageView
 
-/**
- * Ambilight-style sides. A few times a second the column is copied (PixelCopy of the window) into
- * a tiny bitmap; [AmbientGlow] turns its left / right edge strips into eased zone colours and
- * renders each side as a small soft glow bitmap, which [left] / [right] (fitXY, bilinear) stretch
- * over the black space beside the column. Off video pages the glow eases to black.
- *
- * [light] (low-end devices, see [DeviceTier]) samples once a second and eases at 10 fps instead of
- * ~6 / 20 per second. [holdOff] freezes the glow for a moment, e.g. while a reel change is in
- * flight, so it does not compete with the page for the CPU / GPU.
- */
+/** Sample the visible video surface, independently of the frame rate used to ease the colours.
+ * Only one copy is in flight. Each newly presented reel invalidates the previous sample. */
 class AmbientController(
-    private val activity: Activity,
     private val left: ImageView,
     private val right: ImageView,
-    private val column: () -> ColumnGeometry?,
-    private val shouldRun: () -> Boolean,
-    light: Boolean = false,
-    /** Native mode: the player's SurfaceView (window copies do not include SurfaceView layers). */
-    private val surface: () -> SurfaceView? = { null },
+    private val playing: () -> Boolean,
+    private val surface: () -> SurfaceView?,
+    light: Boolean,
+    private val diagnostics: Boolean,
 ) {
-    private val sampleMs = if (light) LIGHT_SAMPLE_MS else SAMPLE_MS
-    private val frameMs = if (light) LIGHT_FRAME_MS else FRAME_MS
+    private val frameMs = if (light) 33L else 25L
+    private val sampleMs = if (light) 80L else 50L
     private val main = Handler(Looper.getMainLooper())
     private val glow = AmbientGlow()
     private val sample = Bitmap.createBitmap(SAMPLE_W, SAMPLE_H, Bitmap.Config.ARGB_8888)
@@ -41,10 +29,13 @@ class AmbientController(
     private val out = IntArray(AmbientGlow.OUT_W * AmbientGlow.OUT_H)
     private var running = false
     private var busy = false
-    private var lastSample = 0L
+    private var generation = 0
     private var lastFrame = 0L
-    private var holdUntil = 0L
-    private var resting = false   // the last step settled: the tick only samples or polls until woken
+    private var nextSample = 0L
+    private var once = false
+    private var samples = 0
+    private var sampleStart = 0L
+    private var lastSwitch = 0L
 
     init {
         left.setImageBitmap(leftBmp)
@@ -53,74 +44,86 @@ class AmbientController(
 
     private val tick = object : Runnable {
         override fun run() {
-            if (!running) return
+            if (!running || glow.brightness == 0f) return
             val now = SystemClock.uptimeMillis()
-            if (now < holdUntil) {
-                lastFrame = now
-                main.postDelayed(this, frameMs)
-                return
+            val video = surface()
+            if (video == null) glow.setTargetsBlack()
+            val active = video != null && (playing() || once)
+            if (active && !busy && now >= nextSample) {
+                nextSample = now + sampleMs
+                capture(video!!)
             }
-            val active = shouldRun()
-            if (active) {
-                if (now - lastSample >= sampleMs) {
-                    lastSample = now
-                    capture()
-                }
-            } else {
-                glow.setTargetsBlack()
-            }
-            // after a rest, one frame rather than the whole rest, so the ease never jumps
-            val dt = if (lastFrame == 0L || resting) frameMs else now - lastFrame
+            val dt = if (lastFrame == 0L) frameMs else (now - lastFrame).coerceAtMost(frameMs * 2)
             lastFrame = now
             val moving = glow.step(dt)
             if (moving) render()
-            resting = !moving
-            main.postDelayed(this, AmbientGlow.tickDelay(moving, active, frameMs, sampleMs, IDLE_MS))
+            AmbientGlow.tickDelay(moving, active, busy, frameMs, nextSample - now)?.let {
+                main.postDelayed(this, it)
+            }
         }
     }
 
-    fun start() {
-        if (running) return
-        running = true
-        lastFrame = 0L
-        resting = false
-        main.post(tick)
+    fun configure(brightness: Float, intensity: Float, responseMs: Double) {
+        glow.brightness = brightness.coerceIn(0f, 1f)
+        glow.intensity = intensity.coerceIn(0f, 1f)
+        glow.responseMs = responseMs.coerceIn(45.0, 600.0)
+        render()
+        refresh()
     }
 
-    /** No sampling or redraw for [ms]; the glow then eases on from where it was. */
-    fun holdOff(ms: Long) {
-        holdUntil = SystemClock.uptimeMillis() + ms
+    fun start() {
+        running = true
+        refresh()
+    }
+
+    fun refresh(switched: Boolean = false) {
+        if (!running) return
+        if (switched) lastSwitch = SystemClock.uptimeMillis()
+        generation++
+        samples = 0
+        lastFrame = 0L
+        nextSample = 0L
+        once = true
+        main.removeCallbacks(tick)
+        main.post(tick)
     }
 
     fun stop() {
         running = false
+        generation++
         main.removeCallbacks(tick)
     }
 
-    private fun capture() {
-        val g = column() ?: return
-        val window = activity.window ?: return
-        if (busy || window.decorView.width <= 0) return
-        val done = PixelCopy.OnPixelCopyFinishedListener { result ->
-            busy = false
-            if (running && result == PixelCopy.SUCCESS) {
+    private fun capture(view: SurfaceView) {
+        if (!view.holder.surface.isValid) return
+        busy = true
+        val id = generation
+        try {
+            PixelCopy.request(view, sample, { result ->
+                busy = false
+                if (id != generation || view !== surface() || !running) return@request
+                if (result != PixelCopy.SUCCESS) return@request
+                once = false
+                val now = SystemClock.uptimeMillis()
                 sample.getPixels(samplePixels, 0, SAMPLE_W, 0, 0, SAMPLE_W, SAMPLE_H)
                 glow.setTargets(samplePixels, SAMPLE_W, SAMPLE_H)
-                if (resting) {   // wake the resting tick: the new targets ease in from one frame later
-                    lastFrame = SystemClock.uptimeMillis()
-                    main.removeCallbacks(tick)
-                    main.postDelayed(tick, frameMs)
+                if (diagnostics) {
+                    if (lastSwitch > 0L) {
+                        android.util.Log.i("InstaTV-Glow", "First sample after switch: ${now - lastSwitch} ms")
+                        lastSwitch = 0
+                    }
+                    if (samples++ == 0) sampleStart = now
+                    if (samples == 31) {
+                        android.util.Log.i("InstaTV-Glow", "Mean interval: ${(now - sampleStart) / 30} ms")
+                        samples = 0
+                    }
                 }
-            }
-        }
-        val sv = surface()
-        if (sv != null && !sv.holder.surface.isValid) return
-        busy = true
-        try {
-            if (sv != null) PixelCopy.request(sv, sample, done, main)
-            else PixelCopy.request(window, Rect(g.left, 0, g.left + g.width, g.height), sample, done, main)
+                // A new sample wakes the animation even if the previous colours had settled.
+                main.removeCallbacks(tick)
+                main.postDelayed(tick, (frameMs - (now - lastFrame)).coerceAtLeast(1))
+            }, main)
         } catch (e: IllegalArgumentException) {
-            busy = false   // window / surface not ready yet
+            busy = false
         }
     }
 
@@ -136,10 +139,5 @@ class AmbientController(
     private companion object {
         const val SAMPLE_W = 20
         const val SAMPLE_H = 32
-        const val SAMPLE_MS = 160L
-        const val FRAME_MS = 50L
-        const val LIGHT_SAMPLE_MS = 1000L
-        const val LIGHT_FRAME_MS = 100L
-        const val IDLE_MS = 500L   // settled and off a video: only polls for one to appear
     }
 }

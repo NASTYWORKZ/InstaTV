@@ -1,9 +1,6 @@
 package com.instatv.app
 
 import android.graphics.Typeface
-import android.text.SpannableStringBuilder
-import android.text.Spanned
-import android.text.style.StyleSpan
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -33,8 +30,11 @@ class PanelAdapter(private val onClick: (Row) -> Unit = {}) :
 
     class Holder(view: View) : RecyclerView.ViewHolder(view) {
         val text: TextView = view.findViewById(R.id.text)
-        val thumb: ImageView = view.findViewById(R.id.thumb)
-        val media: ImageView = view.findViewById(R.id.media)
+        val body: TextView = view.findViewById(R.id.rowBody)
+        val thumb: ImageView = view.findViewById<ImageView>(R.id.thumb).apply { clipToOutline = true }
+        val media: ImageView = view.findViewById<ImageView>(R.id.media).apply { clipToOutline = true }
+        val titleColor = view.context.getColor(R.color.panel_text)
+        val headerColor = view.context.getColor(R.color.panel_accent)
     }
 
     private var rows: List<Row> = emptyList()
@@ -64,30 +64,26 @@ class PanelAdapter(private val onClick: (Row) -> Unit = {}) :
         val row = rows[position]
         val root = holder.itemView
         val tv = holder.text
-        if (row.body == null) {
-            tv.text = row.title
-        } else {
-            val sb = SpannableStringBuilder(row.title)
-            sb.setSpan(StyleSpan(Typeface.BOLD), 0, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            if (row.body.isNotEmpty()) sb.append('\n').append(row.body)
-            tv.text = sb
-        }
+        tv.text = row.title
+        tv.setTextColor(if (row.header) holder.headerColor else holder.titleColor)
+        tv.letterSpacing = if (row.header) 0.04f else 0f
         root.isFocusable = !row.header
-        root.alpha = if (row.header) 0.6f else if (row.subtle) 0.75f else 1f
-        tv.setTypeface(null, if (row.subtle) Typeface.ITALIC else Typeface.NORMAL)
+        root.isEnabled = !row.header
         tv.textSize = when {
-            row.card -> 22f
-            row.header || row.body != null -> 16f
+            row.card -> 21f
+            row.header -> 15f
+            row.body != null -> 17f
             else -> 20f
         }
+        holder.body.text = row.body
+        holder.body.visibility = if (row.body.isNullOrEmpty()) View.GONE else View.VISIBLE
+        holder.body.setTypeface(null, if (row.subtle) Typeface.ITALIC else Typeface.NORMAL)
         if (row.card) {
             holder.thumb.visibility = View.VISIBLE
             ImageLoader.load(holder.thumb, row.thumb, hideUntilLoaded = false)
             if (row.icon != 0) holder.thumb.setImageResource(row.icon)   // replaced if the thumb loads
         } else {
-            ImageLoader.cancel(holder.thumb)   // the holder may still have a card's download running
-            holder.thumb.tag = null
-            holder.thumb.visibility = View.GONE
+            ImageLoader.load(holder.thumb, null, hideUntilLoaded = true)
         }
         ImageLoader.load(holder.media, row.media, hideUntilLoaded = true)
         if (row.key != null) {
@@ -101,8 +97,8 @@ class PanelAdapter(private val onClick: (Row) -> Unit = {}) :
     }
 
     override fun onViewRecycled(holder: Holder) {
-        ImageLoader.cancel(holder.thumb)   // the row is gone, so are its downloads
-        ImageLoader.cancel(holder.media)
+        ImageLoader.load(holder.thumb, null, hideUntilLoaded = true)
+        ImageLoader.load(holder.media, null, hideUntilLoaded = true)
         super.onViewRecycled(holder)
     }
 }

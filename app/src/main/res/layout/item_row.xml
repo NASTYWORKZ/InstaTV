@@ -3,21 +3,24 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_marginVertical="3dp"
+    android:layout_marginTop="4dp"
+    android:layout_marginBottom="4dp"
     android:background="@drawable/row_bg"
     android:focusable="true"
     android:gravity="center_vertical"
     android:minHeight="56dp"
     android:orientation="horizontal"
-    android:paddingHorizontal="16dp"
-    android:paddingVertical="10dp">
+    android:paddingStart="14dp"
+    android:paddingTop="10dp"
+    android:paddingEnd="14dp"
+    android:paddingBottom="10dp">
 
     <ImageView
         android:id="@+id/thumb"
-        android:layout_width="96dp"
-        android:layout_height="128dp"
-        android:layout_marginEnd="16dp"
-        android:background="#33FFFFFF"
+        android:layout_width="72dp"
+        android:layout_height="96dp"
+        android:layout_marginEnd="14dp"
+        android:background="@drawable/panel_media_bg"
         android:contentDescription="@null"
         android:scaleType="centerCrop"
         android:visibility="gone" />
@@ -32,8 +35,21 @@
             android:id="@+id/text"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:textColor="@android:color/white"
+            android:fontFamily="sans-serif-medium"
+            android:includeFontPadding="false"
+            android:textColor="@color/panel_text"
             android:textSize="20sp" />
+
+        <TextView
+            android:id="@+id/rowBody"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:includeFontPadding="false"
+            android:lineSpacingExtra="3dp"
+            android:textColor="@color/panel_text_secondary"
+            android:textSize="17sp"
+            android:visibility="gone" />
 
         <ImageView
             android:id="@+id/media"
@@ -41,6 +57,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
             android:adjustViewBounds="true"
+            android:background="@drawable/panel_media_bg"
             android:contentDescription="@null"
             android:maxHeight="220dp"
             android:maxWidth="360dp"

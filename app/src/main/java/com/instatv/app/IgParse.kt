@@ -15,6 +15,7 @@ object IgParse {
     const val MAX_COMMENTS = 80
 
     private val PK = Regex("^[0-9]{1,30}$")
+    private val USERNAME = Regex("^[A-Za-z0-9._]{1,30}$")
     private val COLLECTION_ID = Regex("^[0-9]{1,30}$|^ALL_MEDIA_AUTO_COLLECTION$")
     private val CURSOR = Regex("^[A-Za-z0-9_=+/.:-]{1,2000}$")
 
@@ -25,7 +26,7 @@ object IgParse {
         val o = try { JSONObject(t) } catch (e: Exception) { throw BadResponse("bad json") }
         if (o.optBoolean("require_login", false)) throw BadResponse("login")
         val msg = o.optString("message", "")
-        if (msg == "checkpoint_required" || msg == "login_required") throw BadResponse(msg)
+        if (msg == "checkpoint_required" || msg == "challenge_required" || msg == "login_required") throw BadResponse(msg)
         return o
     }
 
@@ -45,9 +46,34 @@ object IgParse {
         return Page(out, cursor, info?.optBoolean("has_next_page", false) == true && cursor != null)
     }
 
-    /** REST media lists: /api/v1/feed/saved/posts/ and /api/v1/feed/collection/<id>/posts/. */
-    fun mediaPage(body: String): Page<Reel> {
+    /** Account suggestions from the web search query or its REST counterpart. */
+    fun searchUsers(body: String): List<SearchUser> {
         val o = obj(body)
+        if (o.optString("status") == "fail") throw BadResponse("search failed")
+        val users = o.optJSONObject("data")?.optJSONObject("xdt_api__v1__fbsearch__topsearch_connection")
+            ?.optJSONArray("users") ?: o.optJSONArray("users") ?: throw BadResponse("no users")
+        val out = ArrayList<SearchUser>()
+        val seen = HashSet<String>()
+        for (i in 0 until minOf(users.length(), MAX_PAGE)) {
+            val item = users.optJSONObject(i) ?: continue
+            val user = item.optJSONObject("user") ?: item
+            val id = sequenceOf("pk", "pk_id", "id").mapNotNull { key ->
+                when (val value = user.opt(key)) {
+                    is String, is Int, is Long, is java.math.BigInteger -> value.toString()
+                    else -> null
+                }
+            }.firstOrNull { PK.matches(it) } ?: continue
+            val username = str(user, "username")?.takeIf { USERNAME.matches(it) && it != "." && it != ".." } ?: continue
+            if (seen.add(id)) out.add(SearchUser(id, username, clean(str(user, "full_name"), 100)))
+        }
+        return out
+    }
+
+    /** REST media lists, including saved posts, collections and a selected user's timeline. */
+    fun mediaPage(body: String): Page<Reel> = restMediaPage(obj(body))
+
+    private fun restMediaPage(o: JSONObject): Page<Reel> {
+        if (o.optString("status") == "fail") throw BadResponse("media list failed")
         val items = o.optJSONArray("items") ?: throw BadResponse("no items")
         val out = ArrayList<Reel>()
         var skipped = 0
@@ -75,7 +101,7 @@ object IgParse {
         for (r in Lispy.records(text, "media_id")) {
             if (refs.size >= MAX_PAGE) break
             val pk = (r["media_id"] as? String)?.substringBefore('_')?.takeIf { PK.matches(it) } ?: continue
-            val code = (r["media_code"] as? String)?.takeIf { PageBridge.REEL_CODE.matches(it) } ?: continue
+            val code = (r["media_code"] as? String)?.takeIf { UrlPolicy.REEL_CODE.matches(it) } ?: continue
             if (!seen.add(pk)) continue
             refs.add(LikedRef(pk, code, Lispy.int(r["media_type"]) == 2))
         }
@@ -181,7 +207,7 @@ object IgParse {
     /** One media dict; null unless it is a playable video with a valid pk and code. */
     fun reel(m: JSONObject): Reel? {
         val pk = (str(m, "pk") ?: str(m, "id")?.substringBefore('_'))?.takeIf { PK.matches(it) } ?: return null
-        val code = str(m, "code")?.takeIf { PageBridge.REEL_CODE.matches(it) } ?: return null
+        val code = str(m, "code")?.takeIf { UrlPolicy.REEL_CODE.matches(it) } ?: return null
         val videos = ArrayList<Video>()
         val seen = HashSet<String>()
         m.optJSONArray("video_versions")?.let { arr ->
@@ -261,7 +287,7 @@ object IgParse {
             ?.optJSONObject("collections_unified_with_auto_collections") ?: throw BadResponse("no collections")
         val edges = conn.optJSONArray("edges") ?: throw BadResponse("no edges")
         val out = ArrayList<IgCollection>()
-        for (i in 0 until minOf(edges.length(), PageBridge.MAX_COLLECTIONS)) {
+        for (i in 0 until minOf(edges.length(), UrlPolicy.MAX_COLLECTIONS)) {
             val n = edges.optJSONObject(i)?.optJSONObject("node") ?: continue
             val type = n.optString("__typename", "")
             val all = type == "IGAllMediaAutoCollection"

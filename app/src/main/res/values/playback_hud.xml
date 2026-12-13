@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="hud_creator">\@%1$s</string>
+    <string name="hud_counts">%1$s · %2$s</string>
+    <string name="hud_time">%1$s / %2$s</string>
+    <string name="hud_unknown_time">–:––</string>
+    <string name="hud_loading">Loading reel</string>
+
+    <plurals name="hud_likes">
+        <item quantity="one">%1$s like</item>
+        <item quantity="other">%1$s likes</item>
+    </plurals>
+    <plurals name="hud_comments">
+        <item quantity="one">%1$s comment</item>
+        <item quantity="other">%1$s comments</item>
+    </plurals>
+</resources>

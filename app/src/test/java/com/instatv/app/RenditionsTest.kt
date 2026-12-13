@@ -51,6 +51,38 @@ class RenditionsTest {
         assertNull(Renditions.choose(emptyList(), null, lowEnd = false))
     }
 
+    @Test fun explicitPresetsChooseTheBestAvailableSourceInsideTheirCaps() {
+        val videos = listOf(v(360, 640), v(1440, 2560))
+        val dash = mpd(1440 to 2560, 1080 to 1920, 1280 to 720)
+        assertEquals(Renditions.Choice.Dash(dash, 1280, 720), Renditions.choose(videos, dash, false, VideoQuality.P720))
+        assertEquals(Renditions.Choice.Dash(dash, 1080, 1920), Renditions.choose(videos, dash, true, VideoQuality.P1080))
+        assertEquals(Renditions.Choice.Progressive(videos[0].url, 360, 640), Renditions.choose(videos, dash, true))
+    }
+
+    @Test fun dataSaverChoosesTheSmallestAvailableSource() {
+        val videos = listOf(v(1080, 1920), v(540, 960))
+        val smallerDash = mpd(720 to 1280, 360 to 640)
+        val largerDash = mpd(720 to 1280)
+        assertEquals(Renditions.Choice.Dash(smallerDash, 360, 640), Renditions.choose(videos, smallerDash, false, VideoQuality.DATA_SAVER))
+        assertEquals(Renditions.Choice.Progressive(videos[1].url, 540, 960), Renditions.choose(videos, largerDash, false, VideoQuality.DATA_SAVER))
+    }
+
+    @Test fun dashTrackFilteringKeepsAdaptiveTracksOrEnforcesTheRequestedPreset() {
+        val reps = listOf(
+            Renditions.Rep(1440, 2560, 6_000_000),
+            Renditions.Rep(1080, 1920, 4_000_000),
+            Renditions.Rep(1280, 720, 2_000_000),
+            Renditions.Rep(360, 640, 600_000),
+            Renditions.Rep(360, 640, 300_000),
+        )
+        assertEquals(listOf(1, 2, 3, 4), Renditions.dashVideoIndices(reps, false, VideoQuality.AUTO))
+        assertEquals(listOf(2, 3, 4), Renditions.dashVideoIndices(reps, true, VideoQuality.AUTO))
+        assertEquals(listOf(2, 3, 4), Renditions.dashVideoIndices(reps, false, VideoQuality.P720))
+        assertEquals(listOf(1, 2, 3, 4), Renditions.dashVideoIndices(reps, true, VideoQuality.P1080))
+        assertEquals(listOf(4), Renditions.dashVideoIndices(reps, false, VideoQuality.DATA_SAVER))
+        assertEquals(listOf(1), Renditions.dashVideoIndices(reps.take(2), false, VideoQuality.P720))
+    }
+
     @Test fun parsesManifest() {
         val reps = Renditions.dashVideoReps(mpd(720 to 1280, 360 to 640))
         assertEquals(listOf(Renditions.Rep(720, 1280, 720000), Renditions.Rep(360, 640, 360000)), reps)

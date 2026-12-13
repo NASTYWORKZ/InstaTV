@@ -27,6 +27,10 @@ class NativeMode(
     interface Ui {
         fun onSpinner(show: Boolean)
         fun onReelShown(reel: Reel)
+        fun onVideoReady()
+        fun onWatched(reel: Reel, position: Long)
+        fun onConfirmation(message: String)
+        fun online(): Boolean
         fun onToast(text: String)
         /** The reel should loop instead of advancing (a panel is open, pointer mode, ...). */
         fun loopWanted(): Boolean
@@ -56,7 +60,6 @@ class NativeMode(
     private var advancedFor: String? = null
     private val errorStreak = ErrorStreak()
     private var waitingForMore = false
-    private var reqGen = 0                    // ignores pages for a list that was replaced meanwhile
     private var showStart = 0L                // start position of the last [show]
     private var renewedPk: String? = null     // reel whose expired video URLs were read again (once per reel)
     private var renewing: Any? = null         // token of the pending renewal; [cancelRenew] drops it
@@ -76,21 +79,81 @@ class NativeMode(
     val hasVideo: Boolean get() = started && player.currentReady
     val playing: Boolean get() = player.playing
 
+    fun setQuality(quality: VideoQuality) = player.setQuality(quality)
+    val positionMs get() = player.positionMs()
+    val durationMs get() = player.durationMs().takeIf { it > 0 } ?: (current?.durationMs ?: 0L)
+    fun seekBy(delta: Long) {
+        if (durationMs > 0) player.seekTo((positionMs + delta).coerceIn(0L, durationMs - 1))
+    }
+    private var creator: String? = null
+    private var replay = false
+    private var watched: Reel? = null
+    private var restoring = false
+    private var reconnect: Runnable? = null
+    private val mutations = mutableSetOf<String>()
+
+    fun checkpoint() {
+        val item = watched ?: return
+        if (started && item === current && player.currentReady) ui.onWatched(item, positionMs)
+    }
+
+    fun playCreator(id: String) {
+        likedGen++
+        enterList(FeedQueue({ it.pk }, prefetchAt = 1, minGapMs = LIST_GAP_MS), null, false)
+        creator = id
+        ui.onSpinner(true)
+        maybeFetch()
+    }
+
+    fun playHistory(item: Watched, automatic: Boolean = false) {
+        val gen = ++likedGen
+        restoring = true
+        ui.onSpinner(true)
+        api.reelInfo(item.pk) { fresh ->
+            if (gen != likedGen) return@reelInfo
+            restoring = false
+            ui.onSpinner(false)
+            if (fresh == null || fresh.pk != item.pk) {
+                if (!automatic && !api.refused) ui.onToast(ui.string(R.string.toast_reel_failed))
+                maybeFetch()
+                return@reelInfo
+            }
+            if (automatic && !inCollection && feed.size == 0 && !feed.loading) {
+                feed.seed(fresh)
+            } else {
+                val list = FeedQueue<Reel>({ it.pk })
+                list.append(Page(listOf(fresh), null, false))
+                enterList(list, null, false)
+                replay = true
+            }
+            val start = item.startAt(fresh.durationMs)
+            if (started) { show(fresh, start); player.playing = true } else resume.save(fresh.pk, start)
+            maybeFetch()
+        }
+    }
+
     // ---- lifecycle ----
 
     /** Builds the players again (onStart / entering native mode) and plays the current reel. */
-    fun start() {
-        if (started) return
+    fun start(continueFrom: Watched? = null) {
+        if (started || api.refused) return
         started = true
         markKey(SystemClock.uptimeMillis())   // logs start / resume-to-playing time too
+        if (continueFrom != null && q.current == null) return playHistory(continueFrom, automatic = true)
         val r = q.current
-        if (r != null) show(r, resume.positionFor(r.pk)) else ui.onSpinner(true)
+        if (r != null) show(r, resume.positionFor(r.pk))
+        else if (!q.hasMore && inCollection) {
+            ui.onToast(ui.string(R.string.toast_no_reels))
+            backToFeed()
+            return
+        } else ui.onSpinner(true)
         maybeFetch()
     }
 
     /** Frees the players (onStop / leaving native mode); [start] resumes at the same reel and time. */
     fun stop() {
         if (!started) return
+        checkpoint()
         started = false
         resume.save(q.current?.pk, player.positionMs())
         cancelRenew()
@@ -103,6 +166,9 @@ class NativeMode(
 
     fun next(fromKey: Boolean = true, keyTime: Long = SystemClock.uptimeMillis()) {
         if (fromKey) markKey(keyTime)
+        if (restoring) return
+        if (replay) { backToFeed(); return }
+        checkpoint()
         val r = q.next()
         if (r != null) {
             show(r)
@@ -123,6 +189,7 @@ class NativeMode(
 
     fun prev(keyTime: Long = SystemClock.uptimeMillis()) {
         markKey(keyTime)
+        checkpoint()
         q.prev()?.let { show(it) }
     }
 
@@ -138,12 +205,19 @@ class NativeMode(
 
     private fun show(r: Reel, startMs: Long = 0) {
         if (!started) return
+        reconnect?.let { main.removeCallbacks(it) }
+        reconnect = null
+        waitingForMore = false
+        if (watched?.pk != r.pk) watched = null
         cancelRenew()
         advancedFor = null
         showStart = startMs
         val instant = player.show(r, startMs)
         Log.i(TAG, "show ${q.index} ${r.code} instant=$instant")
         if (instant) {
+            ui.onVideoReady()
+            // A prepared slot may report onPlaying synchronously during show().
+            if (player.playing) watched = r
             logSwitch("prepared")
             main.removeCallbacks(preloadNext)
             main.postDelayed(preloadNext, PRELOAD_DELAY_MS)
@@ -169,11 +243,16 @@ class NativeMode(
     }
 
     private fun enterList(queue: FeedQueue<Reel>, c: IgCollection?, liked: Boolean) {
+        checkpoint()
+        api.cancelProfile()
+        replay = false
+        creator = null
+        restoring = false
         if (!inCollection) {
             feedResumeIndex = feed.index
             feedResumeAt = player.positionMs()
         }
-        reqGen++
+        if (started) player.playing = false
         cancelRenew()
         collQueue = queue
         collection = c
@@ -195,11 +274,12 @@ class NativeMode(
      * time, [LIST_GAP_MS] apart, two pages without anything new end the list).
      */
     fun playLiked(done: (Open) -> Unit) {
+        restoring = false
         val gen = ++likedGen
         val queue = FeedQueue<Reel>({ it.pk }, minGapMs = LIST_GAP_MS)
         fun step() {
             if (gen != likedGen) return
-            if (api.refused) return done(Open.FAILED)
+            if (!started || restoring || api.refused) return done(Open.FAILED)
             api.likedItems(queue.begin(SystemClock.uptimeMillis())) { page ->
                 if (gen != likedGen) return@likedItems
                 if (page == null) {
@@ -213,6 +293,7 @@ class NativeMode(
                         likedCover = first.thumb ?: likedCover
                         enterList(queue, null, liked = true)
                         show(first)
+                        player.playing = true
                         maybeFetch()
                         done(Open.OK)
                     }
@@ -227,8 +308,13 @@ class NativeMode(
     /** Back from a collection to the reels feed, at the reel and time it was left. */
     fun backToFeed(): Boolean {
         likedGen++
+        restoring = false
         if (!inCollection) return false
-        reqGen++
+        checkpoint()
+        api.cancelProfile()
+        replay = false
+        creator = null
+        cancelRenew()
         collQueue = null
         collection = null
         likedList = false
@@ -236,7 +322,7 @@ class NativeMode(
         player.clearSpare()
         feed.moveTo(feedResumeIndex)
         val r = feed.current
-        if (r != null) show(r, feedResumeAt) else ui.onSpinner(true)
+        if (r != null) { show(r, feedResumeAt); player.playing = true } else { player.release(); ui.onSpinner(true) }
         maybeFetch()
         return true
     }
@@ -246,38 +332,46 @@ class NativeMode(
     private val fetchCheck = Runnable { maybeFetch() }
 
     private fun maybeFetch() {
-        if (api.refused) return
+        if (!started || restoring || api.refused) return
         val queue = q
         val now = SystemClock.uptimeMillis()
         if (!queue.needsMore(now)) {
-            if (!queue.loading && queue.hasMore && queue.remaining <= PREFETCH_AT) {
+            if (!queue.loading && queue.hasMore && queue.remaining <= (if (creator != null) 1 else PREFETCH_AT)) {
                 main.removeCallbacks(fetchCheck)
                 main.postDelayed(fetchCheck, 2_100)
             }
             return
         }
         val cursor = queue.begin(now)
-        val gen = reqGen
         val c = collection
-        val done: (Page<Reel>?) -> Unit = { page -> onPage(queue, gen, page) }
+        val done: (Page<Reel>?) -> Unit = { page -> onPage(queue, page) }
         when {
+            creator != null -> api.userReels(creator!!, cursor, done)
             likedList -> api.likedItems(cursor, done)
             c != null -> api.collectionItems(c, cursor, done)
             else -> api.feed(cursor, queue.lastKeys, done)
         }
     }
 
-    private fun onPage(queue: FeedQueue<Reel>, gen: Int, page: Page<Reel>?) {
-        if (gen != reqGen || queue !== q) {
+    private fun onPage(queue: FeedQueue<Reel>, page: Page<Reel>?) {
+        // The same feed can become active again while its request is in flight.
+        if (queue !== q || !started) {
             if (page == null) queue.failed() else queue.append(page)
             return
         }
         if (page == null) {
             queue.failed()
+            if (creator != null && queue.current == null && !api.refused) {
+                ui.onSpinner(false)
+                ui.onToast("This account’s videos are unavailable")
+                backToFeed()
+                return
+            }
             if (queue.current == null || waitingForMore) {
                 if (!api.refused) ui.onToast(ui.string(R.string.toast_reels_failed))
                 ui.onSpinner(false)
-                waitingForMore = false
+                // Keep the user's intent to advance when a network retry succeeds.
+                waitingForMore = queue.current != null
             }
             main.removeCallbacks(fetchCheck)
             main.postDelayed(fetchCheck, 16_000)
@@ -286,13 +380,13 @@ class NativeMode(
         val hadCurrent = queue.current != null
         val added = queue.append(page)
         Log.i(TAG, "page +$added (size ${queue.size}, more=${queue.hasMore})")
-        if (!started) return
         when {
-            !hadCurrent -> queue.current?.let { show(it) } ?: run {
+            !hadCurrent -> queue.current?.let { show(it); player.playing = true } ?: run {
                 // nothing playable yet: the end of the list, else the spinner stays while maybeFetch reads on
                 if (!queue.hasMore) {
                     ui.onSpinner(false)
                     ui.onToast(ui.string(R.string.toast_no_reels))
+                    if (inCollection) backToFeed()
                 }
             }
             waitingForMore -> {
@@ -309,6 +403,7 @@ class NativeMode(
 
     override fun onFirstFrame(reel: Reel) {
         if (reel.pk != q.current?.pk) return
+        ui.onVideoReady()
         logSwitch("loaded")
         ui.onSpinner(false)
         main.removeCallbacks(preloadNext)
@@ -328,6 +423,20 @@ class NativeMode(
 
     override fun onError(reel: Reel, expired: Boolean) {
         if (reel.pk != q.current?.pk) return
+        if (!ui.online()) {
+            val start = maxOf(showStart, positionMs)
+            ui.onSpinner(false)
+            ui.onToast("Connection lost. Waiting for the network…")
+            val retry = object : Runnable {
+                override fun run() {
+                    if (!started || current?.pk != reel.pk || reconnect !== this) return
+                    if (ui.online()) show(reel, start) else main.postDelayed(this, 3000)
+                }
+            }
+            reconnect = retry
+            main.postDelayed(retry, 3000)
+            return
+        }
         if (expired && renewedPk != reel.pk && !api.refused) return renew(reel)
         skip(reel)
     }
@@ -379,6 +488,8 @@ class NativeMode(
 
     override fun onPlaying(reel: Reel) {
         if (reel.pk != q.current?.pk) return
+        watched = reel
+        ui.onWatched(reel, positionMs)
         errorStreak.played()   // also for a prepared reel, which gets no onFirstFrame
         staleDropped = false
         if (!timingPlay) return
@@ -425,10 +536,14 @@ class NativeMode(
 
     /** Like / unlike: the reel updates at once, and goes back if Instagram does not confirm. */
     fun toggleLike(reel: Reel, done: () -> Unit) {
+        val key = "like:" + reel.pk
+        if (!mutations.add(key)) return
         val want = !reel.liked
         reel.liked = want
         reel.likeCount = (reel.likeCount + if (want) 1 else -1).coerceAtLeast(0)
         api.setLiked(reel, want) { ok ->
+            mutations.remove(key)
+            if (ok) ui.onConfirmation(if (want) "Liked" else "Like removed")
             if (!ok) {
                 reel.liked = !want
                 reel.likeCount = (reel.likeCount + if (want) -1 else 1).coerceAtLeast(0)
@@ -439,26 +554,32 @@ class NativeMode(
     }
 
     fun toggleSave(reel: Reel, done: () -> Unit) {
+        if (!mutations.add(reel.pk)) return ui.onToast(ui.string(R.string.toast_save_to_busy))
         val want = !reel.saved
         reel.saved = want
         api.setSaved(reel, want) { ok ->
+            mutations.remove(reel.pk)
             if (!ok) {
                 reel.saved = !want
                 ui.onToast(ui.string(R.string.toast_action_failed, ui.string(R.string.btn_save)))
             } else {
-                ui.onToast(ui.string(if (want) R.string.toast_saved else R.string.toast_unsaved))
+                ui.onConfirmation(ui.string(if (want) R.string.toast_saved else R.string.toast_unsaved))
             }
             done()
         }
     }
 
     fun saveTo(reel: Reel, c: IgCollection, done: () -> Unit) {
+        if (!mutations.add(reel.pk)) return ui.onToast(ui.string(R.string.toast_save_to_busy))
         val wasSaved = reel.saved
         reel.saved = true
         ui.onToast(ui.string(R.string.toast_saving_to, c.name))
         api.addToCollection(reel, c) { ok ->
-            if (!ok) reel.saved = wasSaved
-            ui.onToast(ui.string(if (ok) R.string.toast_saved_to else R.string.toast_save_to_failed, c.name))
+            mutations.remove(reel.pk)
+            if (!ok) {
+                reel.saved = wasSaved
+                ui.onToast(ui.string(R.string.toast_save_to_failed, c.name))
+            } else ui.onConfirmation(ui.string(R.string.toast_saved_to, c.name))
             done()
         }
     }

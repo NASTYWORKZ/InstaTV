@@ -1,18 +1,31 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="panel_bg">#B3121212</color>
+    <color name="panel_bg">#E6211A29</color>
+    <color name="panel_edge">#40C5AECF</color>
+    <color name="panel_text">#FFF9F3FA</color>
+    <color name="panel_text_secondary">#FFE1D4E4</color>
+    <color name="panel_accent">#FFFFA9C7</color>
+    <color name="panel_row_bg">#14EBD6EE</color>
+    <color name="panel_row_focused">#FF4C2943</color>
+    <color name="panel_row_pressed">#FF65344F</color>
+    <color name="panel_track">#42EBD6EE</color>
+    <dimen name="panel_safe_inset">24dp</dimen>
 
     <style name="PanelButton">
         <item name="android:layout_width">0dp</item>
-        <item name="android:layout_height">72dp</item>
+        <item name="android:layout_height">60dp</item>
         <item name="android:layout_weight">1</item>
-        <item name="android:layout_margin">4dp</item>
+        <item name="android:layout_margin">3dp</item>
         <item name="android:background">@drawable/row_bg</item>
         <item name="android:clickable">true</item>
         <item name="android:focusable">true</item>
         <item name="android:gravity">center</item>
-        <item name="android:textColor">@android:color/white</item>
-        <item name="android:textSize">18sp</item>
-        <item name="android:textStyle">bold</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:maxLines">2</item>
+        <item name="android:paddingStart">4dp</item>
+        <item name="android:paddingEnd">4dp</item>
+        <item name="android:textColor">@color/panel_text</item>
+        <item name="android:textSize">17sp</item>
     </style>
 </resources>

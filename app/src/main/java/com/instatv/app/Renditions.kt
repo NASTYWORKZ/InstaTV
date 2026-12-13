@@ -1,14 +1,8 @@
 package com.instatv.app
 
-/**
- * Picks what the native player decodes for a reel. Pure, no android.*.
- *
- * The size cap is a portrait 1080x1920 frame (720x1280 on low-RAM devices, which is the middle
- * Instagram rendition for HD sources): nothing larger is decoded. A progressive MP4 inside the cap
- * is preferred (one file with audio: fastest start). Otherwise the DASH manifest is played with the
- * video track limited to the largest representation inside the cap. If nothing fits, the smallest
- * available rendition is used.
- */
+enum class VideoQuality { AUTO, P720, P1080, DATA_SAVER }
+
+/** Chooses a progressive source or a set of DASH video representations. */
 object Renditions {
     data class Rep(val width: Int, val height: Int, val bandwidth: Int)
 
@@ -16,37 +10,69 @@ object Renditions {
         abstract val width: Int
         abstract val height: Int
         data class Progressive(val url: String, override val width: Int, override val height: Int) : Choice()
-        /** Play [manifest] with video limited to [width] x [height] (the chosen representation). */
+        /** [width] and [height] estimate the display size until Media3 reports the decoded size. */
         data class Dash(val manifest: String, override val width: Int, override val height: Int) : Choice()
     }
 
     fun capShort(lowEnd: Boolean) = if (lowEnd) 720 else 1080
     fun capLong(lowEnd: Boolean) = if (lowEnd) 1280 else 1920
 
-    fun fits(w: Int, h: Int, lowEnd: Boolean): Boolean {
+    fun fits(w: Int, h: Int, lowEnd: Boolean): Boolean = fits(w, h, lowEnd, VideoQuality.AUTO)
+
+    private fun fits(w: Int, h: Int, lowEnd: Boolean, quality: VideoQuality): Boolean {
         if (w <= 0 || h <= 0) return false
-        return minOf(w, h) <= capShort(lowEnd) && maxOf(w, h) <= capLong(lowEnd)
+        val cappedAt720 = quality == VideoQuality.P720 || (quality == VideoQuality.AUTO && lowEnd)
+        return minOf(w, h) <= capShort(cappedAt720) && maxOf(w, h) <= capLong(cappedAt720)
     }
 
-    fun choose(reel: Reel, lowEnd: Boolean): Choice? = choose(reel.videos, reel.dash, lowEnd)
+    fun choose(reel: Reel, lowEnd: Boolean, quality: VideoQuality = VideoQuality.AUTO): Choice? =
+        choose(reel.videos, reel.dash, lowEnd, quality)
 
-    fun choose(videos: List<Video>, dash: String?, lowEnd: Boolean): Choice? {
-        val prog = videos.filter { fits(it.width, it.height, lowEnd) }.maxByOrNull { it.width.toLong() * it.height }
-        if (prog != null) return Choice.Progressive(prog.url, prog.width, prog.height)
-        val reps = if (dash != null) dashVideoReps(dash) else emptyList()
-        val rep = reps.filter { fits(it.width, it.height, lowEnd) }.maxByOrNull { it.width.toLong() * it.height }
-        if (rep != null && dash != null) return Choice.Dash(dash, rep.width, rep.height)
-        // Nothing inside the cap: the smallest of what there is.
-        val smallestProg = videos.minByOrNull { area(it.width, it.height) }
-        val smallestRep = reps.minByOrNull { area(it.width, it.height) }
-        return when {
-            smallestRep != null && dash != null &&
-                (smallestProg == null || area(smallestRep.width, smallestRep.height) < area(smallestProg.width, smallestProg.height)) ->
-                Choice.Dash(dash, smallestRep.width, smallestRep.height)
-            smallestProg != null -> Choice.Progressive(smallestProg.url, smallestProg.width, smallestProg.height)
-            else -> null
+    fun choose(videos: List<Video>, dash: String?, lowEnd: Boolean, quality: VideoQuality = VideoQuality.AUTO): Choice? =
+        choose(videos, dash, lowEnd, quality, ::dashVideoReps)
+
+    internal fun choose(
+        videos: List<Video>,
+        dash: String?,
+        lowEnd: Boolean,
+        quality: VideoQuality,
+        videoReps: (String) -> List<Rep>,
+    ): Choice? {
+        val progressive = videos.filter { fits(it.width, it.height, lowEnd, quality) }
+            .maxByOrNull { area(it.width, it.height) }
+        if (quality == VideoQuality.AUTO && progressive != null) return progressive.toChoice()
+
+        val reps = dash?.let(videoReps).orEmpty()
+        val rep = dashVideoIndices(reps, lowEnd, quality).map(reps::get).maxByOrNull { area(it.width, it.height) }
+        if (quality != VideoQuality.DATA_SAVER) {
+            if (dash != null && rep != null && fits(rep.width, rep.height, lowEnd, quality) &&
+                (progressive == null || area(rep.width, rep.height) > area(progressive.width, progressive.height))
+            ) return Choice.Dash(dash, rep.width, rep.height)
+            if (progressive != null) return progressive.toChoice()
         }
+
+        val smallest = videos.minByOrNull { area(it.width, it.height) }
+        if (dash != null && rep != null &&
+            (smallest == null || area(rep.width, rep.height) < area(smallest.width, smallest.height))
+        ) return Choice.Dash(dash, rep.width, rep.height)
+        return smallest?.toChoice()
     }
+
+    /** Applied per DASH period. Keep compatible alternatives within the preset's cap. */
+    internal fun dashVideoIndices(reps: List<Rep>, lowEnd: Boolean, quality: VideoQuality): List<Int> {
+        if (quality != VideoQuality.DATA_SAVER) {
+            val fitting = reps.indices.filter { fits(reps[it].width, reps[it].height, lowEnd, quality) }
+            if (fitting.isNotEmpty()) return fitting
+        }
+        val smallest = reps.minOfOrNull { area(it.width, it.height) } ?: return emptyList()
+        val matching = reps.indices.filter { area(reps[it].width, reps[it].height) == smallest }
+        if (quality != VideoQuality.DATA_SAVER) return matching
+
+        val lowestBitrate = matching.map { reps[it].bandwidth }.filter { it > 0 }.minOrNull() ?: return matching
+        return matching.filter { reps[it].bandwidth == lowestBitrate }
+    }
+
+    private fun Video.toChoice() = Choice.Progressive(url, width, height)
 
     private fun area(w: Int, h: Int): Long = if (w <= 0 || h <= 0) Long.MAX_VALUE else w.toLong() * h
 

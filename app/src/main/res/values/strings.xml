@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">InstaTV</string>
 
-    <string name="legend_none">"▲ ▼ Reels    ◀ Menu    ▶ Comments\nOK Pause    Hold OK Pointer"</string>
+    <string name="legend_none">"▲ ▼ Reels    ◀ Menu    ▶ Comments\nOK Pause    2× OK Like    Hold OK Seek"</string>
     <string name="legend_panel">"▲ ▼ Move    OK Select    Back Close"</string>
     <string name="legend_pointer">"◀ ▲ ▼ ▶ Move    OK Click\nBack Exit pointer"</string>
 
@@ -35,7 +35,7 @@
     <string name="menu_retry">Retry</string>
     <string name="toast_opening">Opening %1$s…</string>
 
-    <string name="toast_refused">Instagram refused, using the web page for now</string>
+    <string name="toast_refused">Instagram is unavailable. Try again later.</string>
     <string name="toast_reels_failed">Couldn\'t load reels, trying again shortly</string>
     <string name="toast_no_reels">Nothing to play here</string>
     <string name="toast_reel_failed">This reel could not be played</string>
