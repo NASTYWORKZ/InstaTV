@@ -910,7 +910,10 @@ class MainActivity : AppCompatActivity(), IgApi.Listener, NativeMode.Ui {
     private fun renderNativeButtons(reel: Reel) {
         if (native?.current?.pk != reel.pk) return
         hud.show(reel)
-        (btnLike as TextView).setText(if (reel.liked) R.string.btn_liked else R.string.btn_like)
+        (btnLike as TextView).apply {
+            setText(if (reel.liked) R.string.btn_liked else R.string.btn_like)
+            setTextColor(context.getColor(if (reel.liked) R.color.panel_liked else R.color.panel_text))
+        }
         btnSave.setText(if (reel.saved) R.string.btn_saved else R.string.btn_save)
     }
 

@@ -64,6 +64,16 @@ class IgParseTest {
         assertEquals("1000000364274", c[3].pk)
     }
 
+    @Test fun fireTvPrefersGifAndFallsBackToSafeWebp() {
+        val body = res("comments.json")
+        val gif = "https://cdn.fbsbx.com/v/redacted_47.gif?efg=x"
+        val webp = "https://cdn.fbsbx.com/v/redacted_48.webp?efg=x"
+        assertEquals(gif, IgParse.comments(body, preferGif = true)[2].media)
+        val unsafe = body.replace(gif, "https://example.org/other.gif")
+        assertTrue(unsafe != body)
+        assertEquals(webp, IgParse.comments(unsafe, preferGif = true)[2].media)
+    }
+
     @Test fun collections() {
         val p = IgParse.collections(res("collections.json"))
         assertEquals(2, p.items.size)

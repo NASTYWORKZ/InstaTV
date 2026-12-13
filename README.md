@@ -21,7 +21,7 @@ InstaTV is an unofficial Instagram client for **Android TV, Google TV and Amazon
 | Button | Watching | In a side panel |
 |---|---|---|
 | **Up / Down** | Previous / next reel | Move up and down |
-| **Right** | Show creator, caption, comments and actions | Move along the buttons; closes the menu |
+| **Right** | Show creator, caption, playback progress, comments and actions | Move along the buttons; closes the menu |
 | **Left** | Open the menu | Closes the comments panel from its first button |
 | **OK** | Pause / play. Double-press to like | Select |
 | **Back** | Back / exit | Close the panel |
@@ -34,11 +34,11 @@ Open **Left → Settings** and press OK on a setting to cycle through its choice
 
 Works on Android TV / Google TV 7.1 or newer and Fire TV (Fire OS 6 or newer). There's one APK for all of them.
 
-1. Download `InstaTV-1.2.0.apk` from the [latest release](../../releases/latest).
+1. Download `InstaTV-1.2.1.apk` from the [latest release](../../releases/latest).
 2. Sideload it:
    - **Fire TV:** install the *Downloader* app, turn on *Settings → My Fire TV → Developer options → Install unknown apps* for Downloader, then open the APK's download link in Downloader.
    - **Android / Google TV:** use *Downloader*, *Send Files to TV*, or a file manager, and allow installs from that app when asked.
-   - **From a computer:** turn on network debugging on the TV, then run `adb connect <tv-ip>:5555` and `adb install -r InstaTV-1.2.0.apk`.
+   - **From a computer:** turn on network debugging on the TV, then run `adb connect <tv-ip>:5555` and `adb install -r InstaTV-1.2.1.apk`.
 3. Open InstaTV and log in on Instagram's own login page. Use the on-screen pointer to select the fields and type with the TV keyboard. If your phone works as a remote for the TV (the Google TV or Fire TV app), you can type with your phone instead.
 
 You only log in once; the session is kept on the TV.

@@ -1,14 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="panel_bg">#E6211A29</color>
-    <color name="panel_edge">#40C5AECF</color>
-    <color name="panel_text">#FFF9F3FA</color>
-    <color name="panel_text_secondary">#FFE1D4E4</color>
-    <color name="panel_accent">#FFFFA9C7</color>
-    <color name="panel_row_bg">#14EBD6EE</color>
-    <color name="panel_row_focused">#FF4C2943</color>
-    <color name="panel_row_pressed">#FF65344F</color>
-    <color name="panel_track">#42EBD6EE</color>
+    <color name="panel_bg">#EB151515</color>
+    <color name="panel_edge">#33FFFFFF</color>
+    <color name="panel_text">#FFF5F5F5</color>
+    <color name="panel_text_secondary">#FFBDBDBD</color>
+    <color name="panel_accent">#FFE0E0E0</color>
+    <color name="panel_row_bg">#0FFFFFFF</color>
+    <color name="panel_row_focused">#FF222222</color>
+    <color name="panel_row_pressed">#FF333333</color>
+    <color name="panel_track">#33FFFFFF</color>
+    <color name="panel_gradient_purple">#FF9747FF</color>
+    <color name="panel_gradient_pink">#FFF52B91</color>
+    <color name="panel_gradient_orange">#FFFF8A35</color>
+    <color name="panel_liked">#FFFF5263</color>
     <dimen name="panel_safe_inset">24dp</dimen>
 
     <style name="PanelButton">

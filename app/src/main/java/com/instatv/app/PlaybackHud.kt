@@ -21,6 +21,8 @@ class PlaybackHud(activity: Activity, private val geometry: ColumnGeometry) {
     private val creator = metadata.findViewById<TextView>(R.id.hudCreator)
     private val caption = metadata.findViewById<TextView>(R.id.hudCaption)
     private val counts = metadata.findViewById<TextView>(R.id.hudCounts)
+    private val panelTrack = metadata.findViewById<ProgressBar>(R.id.panelProgress)
+    private val panelTime = metadata.findViewById<TextView>(R.id.panelTime)
     private val timeline = host.findViewById<View>(R.id.hudTimeline)
     private val track = host.findViewById<ProgressBar>(R.id.hudProgress)
     private val time = host.findViewById<TextView>(R.id.hudTime)
@@ -159,6 +161,8 @@ class PlaybackHud(activity: Activity, private val geometry: ColumnGeometry) {
         counts.text = null
         time.text = null
         track.progress = 0
+        panelTime.text = null
+        panelTrack.progress = 0
         displayedLikes = -1
         displayedComments = -1
         elapsedSecond = -1L
@@ -167,8 +171,8 @@ class PlaybackHud(activity: Activity, private val geometry: ColumnGeometry) {
 
     private fun renderTimeline() {
         val visible = current != null && !panelOpen && (seekingPreview || (!playing && !minimalMode))
-        if (visible) {
-            positionTimeline()
+        if (visible) positionTimeline()
+        if (visible || (panelOpen && comments.visibility == View.VISIBLE && current != null)) {
             updateTime(positionMs, durationMs)
         }
         timeline.visibility = if (visible) View.VISIBLE else View.GONE
@@ -213,6 +217,7 @@ class PlaybackHud(activity: Activity, private val geometry: ColumnGeometry) {
     private fun updateTime(positionMs: Long, durationMs: Long) {
         val fill = if (durationMs > 0L) (positionMs.toDouble() / durationMs * track.max).toInt() else 0
         if (track.progress != fill) track.progress = fill
+        if (panelTrack.progress != fill) panelTrack.progress = fill
         val position = positionMs / 1000L
         val duration = if (durationMs > 0L) durationMs / 1000L else -1L
         if (position == elapsedSecond && duration == durationSecond) return
@@ -223,6 +228,7 @@ class PlaybackHud(activity: Activity, private val geometry: ColumnGeometry) {
             DateUtils.formatElapsedTime(position),
             if (duration >= 0L) DateUtils.formatElapsedTime(duration) else unknownTime,
         )
+        panelTime.text = time.text
     }
 
     private fun dismissConfirmation() {
