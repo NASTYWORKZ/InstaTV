@@ -10,7 +10,6 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.inputmethod.InputMethodManager
-import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -31,6 +30,11 @@ class MainActivity : AppCompatActivity(), IgApi.Listener, NativeMode.Ui {
 
     private lateinit var web: WebView
     private var deadLogin = false
+    private lateinit var profiles: TvProfiles
+    private var chooser: LinkedProfiles? = null
+    private var linkedNames: List<String>? = null
+    private var lookupFinished = false
+    private var changingAccount = false
     private lateinit var options: ViewingOptions
     private lateinit var hud: PlaybackHud
     private lateinit var releases: ReleaseCheck
@@ -39,7 +43,7 @@ class MainActivity : AppCompatActivity(), IgApi.Listener, NativeMode.Ui {
     private lateinit var history: WatchHistory
     private var ignoreHistoryPk: String? = null
     private val version by lazy { packageManager.getPackageInfo(packageName, 0).versionName.orEmpty() }
-    private enum class Screen { HOME, HISTORY, SETTINGS, SEARCH }
+    private enum class Screen { HOME, HISTORY, SETTINGS, SEARCH, PROFILES }
     private var screen = Screen.HOME
     private var searchResults: List<SearchUser>? = null
     private var searchQuery = ""
@@ -109,8 +113,9 @@ class MainActivity : AppCompatActivity(), IgApi.Listener, NativeMode.Ui {
         )
         btnLike = findViewById(R.id.btnLike)
         legend = findViewById(R.id.legend)
-        web = createColumnWebView()
         val prefs = getPreferences(MODE_PRIVATE)
+        profiles = TvProfiles(prefs)
+        web = createColumnWebView()
         options = ViewingOptions(prefs)
         releases = ReleaseCheck(prefs, version)
         installer = UpdateInstaller(this)
@@ -141,7 +146,7 @@ class MainActivity : AppCompatActivity(), IgApi.Listener, NativeMode.Ui {
         applyOptions()
         setState(UiState())
         showHint()
-        if (IgApi.hasSession()) enterNative() else login()
+        if (profiles.signedIn()) enterNative() else login()
         if (options.automaticUpdates) handler.postDelayed({ checkUpdates(false) }, 12_000)
     }
 
@@ -151,8 +156,11 @@ class MainActivity : AppCompatActivity(), IgApi.Listener, NativeMode.Ui {
         playerHost.visibility = View.GONE
         web.visibility = View.VISIBLE
         web.onResume()
-        web.loadUrl("https://www.instagram.com/accounts/login/")
+        web.loadUrl("https://www.instagram.com/accounts/login/?next=%2Freels%2F")
         setPointer(true)
+        if (profiles.supported && profiles.signedIn(profiles.other)) {
+            legend.text = "Use the other Instagram username\nBack returns to your signed-in profile"
+        }
     }
 
     private fun enterNative() {
@@ -160,20 +168,21 @@ class MainActivity : AppCompatActivity(), IgApi.Listener, NativeMode.Ui {
         if (state.pointer) setPointer(false)
         closePanel()
         mode = Mode.NATIVE
+        dialog?.dismiss()
+        handler.removeCallbacks(checkLogin)
+        profiles.cookies.flush()
         web.stopLoading()
         web.loadUrl("about:blank")
         web.visibility = View.GONE
         web.onPause()
         playerHost.visibility = View.VISIBLE
-        val owner = CookieManager.getInstance().getCookie("https://www.instagram.com")
-            ?.split(';')?.map { it.trim() }?.firstOrNull { it.startsWith("ds_user_id=") }
-            ?.substringAfter('=')?.takeIf { it.matches(Regex("[0-9]{1,30}")) }
+        val owner = profiles.owner()
         // If Instagram does not expose the account id, keep this session's history in memory only.
         val prefs = owner?.let { getSharedPreferences("history_$it", MODE_PRIVATE) }
         history = WatchHistory(prefs?.getString("recent", null)) {
             prefs?.edit()?.putString("recent", it)?.apply()
         }
-        val a = IgApi(this, findViewById(R.id.webHost), { applySettings(it) }, this)
+        val a = IgApi(this, findViewById(R.id.webHost), { profiles.bind(it); applySettings(it) }, this)
         api = a
         val n = NativeMode(this, a, playerHost, column!!, lowEnd, USER_AGENT, this)
         native = n
@@ -190,7 +199,7 @@ class MainActivity : AppCompatActivity(), IgApi.Listener, NativeMode.Ui {
         closePanel()
         hud.clear()
         onSpinner(false)
-        if (!IgApi.hasSession()) {
+        if (!profiles.signedIn()) {
             recreate()
             return
         }
@@ -208,13 +217,7 @@ class MainActivity : AppCompatActivity(), IgApi.Listener, NativeMode.Ui {
             .setMessage(explanation)
             .setPositiveButton("Retry") { _, _ -> recreate() }
             .setNeutralButton("Sign in") { _, _ ->
-                native?.destroy()
-                native = null
-                for (i in playerHost.childCount - 1 downTo 0) {
-                    if (playerHost.getChildAt(i) is android.view.SurfaceView) playerHost.removeViewAt(i)
-                }
-                api?.destroy()
-                api = null
+                releasePlayback()
                 login()
             }
             .setNegativeButton("Exit") { _, _ -> finish() }
@@ -332,9 +335,29 @@ class MainActivity : AppCompatActivity(), IgApi.Listener, NativeMode.Ui {
         column?.let { installViewport(w, it) }
     }
 
+    // Instagram may finish setting the session after its single-page redirect.
+    // Recheck the current page each time so a stale navigation cannot close a challenge.
+    private var checksRemaining = 0
+    private val checkLogin = object : Runnable {
+        override fun run() {
+            if (mode != Mode.LOGIN || deadLogin || !foreground || isFinishing || isDestroyed) return
+            val url = web.url
+            if (!UrlPolicy.isInstagramContentUrl(url) || IgApi.isLoginUrl(url)) return
+            if (profiles.signedIn()) enterNative()
+            else if (--checksRemaining > 0) handler.postDelayed(this, 500)
+        }
+    }
+
+    private fun scheduleLoginCheck() {
+        handler.removeCallbacks(checkLogin)
+        if (mode != Mode.LOGIN || deadLogin) return
+        checksRemaining = 12
+        handler.post(checkLogin)
+    }
+
     private fun setupWebView() {
         applySettings(web)
-        CookieManager.getInstance().apply {
+        profiles.cookies.apply {
             setAcceptCookie(true)
             setAcceptThirdPartyCookies(web, true)
         }
@@ -345,19 +368,20 @@ class MainActivity : AppCompatActivity(), IgApi.Listener, NativeMode.Ui {
                     val s = url.scheme?.lowercase()
                     return s != "http" && s != "https"   // silently block intent:, market:, ...
                 }
+                if (UrlPolicy.isFacebookSignInHost(url.scheme, url.host)) {
+                    handler.post { showSignInHelp() }
+                    return true
+                }
                 return !UrlPolicy.isAllowedNavigation(url.scheme, url.host)
             }
 
-            override fun onPageFinished(view: WebView, url: String?) {
-                if (mode != Mode.LOGIN || deadLogin || !UrlPolicy.isInstagramContentUrl(url)) return
-                if (!IgApi.isLoginUrl(url) && IgApi.hasSession()) enterNative()
+            override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+                handler.removeCallbacks(checkLogin)
             }
 
-            override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
-                if (mode == Mode.LOGIN && UrlPolicy.isInstagramContentUrl(url) && !IgApi.isLoginUrl(url)) {
-                    handler.post { if (!deadLogin && mode == Mode.LOGIN && IgApi.hasSession()) enterNative() }
-                }
-            }
+            override fun onPageFinished(view: WebView, url: String?) = scheduleLoginCheck()
+
+            override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) = scheduleLoginCheck()
 
             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
                 deadLogin = true
@@ -369,16 +393,13 @@ class MainActivity : AppCompatActivity(), IgApi.Listener, NativeMode.Ui {
         }
     }
 
-    /**
-     * Creates the WebView as a centred phone-shaped column (full height, 9:16). Its page viewport
-     * is forced to a 412-CSS-px phone layout (see [installViewport]). Side panels and the legend
-     * are sized to the black space beside it.
-     */
+    /** Use the same centred phone column for sign-in, pointer mapping and native video. */
     private fun createColumnWebView(): WebView {
         val dm = resources.displayMetrics
         val g = ColumnGeometry.compute(dm.widthPixels, dm.heightPixels, dm.density)
         column = g
         val w = WebView(this).apply {
+            profiles.bind(this)
             id = R.id.web
             isFocusable = false
             isFocusableInTouchMode = false
@@ -391,7 +412,7 @@ class MainActivity : AppCompatActivity(), IgApi.Listener, NativeMode.Ui {
         return w
     }
 
-    /** Keeps <meta name=viewport> at the column's phone layout from document start on. */
+    /** Keeps <meta name=viewport> at the selected layout from document start on. */
     private fun installViewport(w: WebView, g: ColumnGeometry) {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
         // The user's saved page uses the wide (desktop) layout: only that one lists collections by name.
@@ -413,7 +434,37 @@ class MainActivity : AppCompatActivity(), IgApi.Listener, NativeMode.Ui {
 
     // ---- keys ----
 
+    private fun showSignInHelp() {
+        if (mode != Mode.LOGIN || deadLogin || !foreground || isFinishing || isDestroyed || dialog?.isShowing == true) return
+        if (isTextEntry()) leaveTextEntry()
+        dialog = android.app.AlertDialog.Builder(this)
+            .setTitle("Sign in with Instagram")
+            .setView(R.layout.login_help)
+            .setNeutralButton("Open Reels") { _, _ ->
+                if (!deadLogin && mode == Mode.LOGIN) {
+                    web.loadUrl("https://www.instagram.com/reels/")
+                    setPointer(true)
+                }
+            }
+            .setPositiveButton("Back to sign-in") { _, _ ->
+                if (!deadLogin && mode == Mode.LOGIN) {
+                    if (!IgApi.isLoginUrl(web.url)) login() else setPointer(true)
+                }
+            }
+            .show()
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (changingAccount) return true
+        if (mode == Mode.LOGIN && event.keyCode == KeyEvent.KEYCODE_BACK && !isTextEntry() &&
+            profiles.supported && profiles.signedIn(profiles.other)) {
+            if (event.action == KeyEvent.ACTION_UP) swapBrowser()
+            return true
+        }
+        if (mode == Mode.LOGIN && event.keyCode == KeyEvent.KEYCODE_MENU) {
+            if (event.action == KeyEvent.ACTION_UP) showSignInHelp()
+            return true
+        }
         if (isTextEntry()) {
             // Typing into a page field (pointer mode): keys go to the page; Back leaves the field.
             if (event.keyCode != KeyEvent.KEYCODE_BACK) return super.dispatchKeyEvent(event)
@@ -666,6 +717,7 @@ class MainActivity : AppCompatActivity(), IgApi.Listener, NativeMode.Ui {
     }
 
     private fun changeScreen(next: Screen) {
+        if (next != Screen.PROFILES) closeChooser()
         searchGeneration++
         screen = next
         renderMenu()
@@ -678,6 +730,7 @@ class MainActivity : AppCompatActivity(), IgApi.Listener, NativeMode.Ui {
     }
 
     private fun closePanel() {
+        closeChooser()
         searchGeneration++
         hidePicker(focus = false)
         when (state.panel) {
@@ -724,6 +777,19 @@ class MainActivity : AppCompatActivity(), IgApi.Listener, NativeMode.Ui {
         fun header(title: String) { rows.add(PanelAdapter.Row(title, header = true)) }
         when (screen) {
             Screen.SETTINGS -> rows.addAll(options.rows(version, releases.newer, if (installer.downloading) "Downloading…" else null, development))
+            Screen.PROFILES -> {
+                item("home", "Back to menu")
+                header("Instagram profiles")
+                item("home", "Profile ${profiles.current}", "Currently watching")
+                if (!lookupFinished) header("Checking linked profiles…")
+                else if (linkedNames == null) item("profiles", "Retry linked profiles", "Instagram did not return a list")
+                else if (linkedNames.isNullOrEmpty()) header("No other linked profiles listed on this TV")
+                linkedNames?.forEach { item("linked:$it", "@$it", "Switch on Instagram") }
+                if (profiles.supported) {
+                    if (profiles.signedIn(profiles.other)) item("other", "Profile ${profiles.other}", "Signed in on this TV")
+                    else item("other", "Add another profile", "Use its @username with your shared password")
+                }
+            }
             Screen.HISTORY -> {
                 item("home", "Back to menu")
                 val recent = history.items
@@ -745,6 +811,7 @@ class MainActivity : AppCompatActivity(), IgApi.Listener, NativeMode.Ui {
             Screen.HOME -> {
                 item("feed", "Reels")
                 item("search", "Search")
+                item("profiles", "Switch profile", "Linked Instagram accounts")
                 if (options.history) {
                     val recent = history.items.firstOrNull { it.pk != n.current?.pk && it.position >= 1000 }
                     if (recent != null) item("watch:" + recent.pk, "Continue watching", "@" + recent.user)
@@ -811,6 +878,64 @@ class MainActivity : AppCompatActivity(), IgApi.Listener, NativeMode.Ui {
         toast = Toast.makeText(this, text, Toast.LENGTH_SHORT).also { it.show() }
     }
 
+    private fun chooseProfile() {
+        closeChooser()
+        lookupFinished = false
+        linkedNames = null
+        changeScreen(Screen.PROFILES)
+        chooser = LinkedProfiles(findViewById(R.id.webHost), profiles) { names ->
+            if (changingAccount) {
+                finishSwitch(false)
+            } else if (screen == Screen.PROFILES && state.panel == Panel.MENU) {
+                linkedNames = names
+                lookupFinished = true
+                renderMenu()
+            }
+        }.also { it.start() }
+    }
+
+    private fun closeChooser() {
+        chooser?.destroy()
+        chooser = null
+    }
+
+    private fun swapBrowser() {
+        cancelTap()
+        native?.checkpoint()
+        profiles.swap()
+        recreate()
+    }
+
+    private fun selectLinked(name: String) {
+        val picker = chooser ?: return
+        if (linkedNames?.contains(name) != true || changingAccount) return
+        changingAccount = true
+        releasePlayback()
+        showToast("Switching profile…")
+        handler.postDelayed(switchTimeout, 15_000)
+        picker.select(name, ::finishSwitch)
+    }
+
+    private val switchTimeout = Runnable { finishSwitch(false) }
+
+    private fun finishSwitch(ok: Boolean) {
+        handler.removeCallbacks(switchTimeout)
+        closeChooser()
+        profiles.cookies.flush()
+        if (!ok) Toast.makeText(this, "Instagram did not confirm the switch.", Toast.LENGTH_LONG).show()
+        recreate()
+    }
+
+    private fun releasePlayback() {
+        native?.destroy()
+        native = null
+        for (i in playerHost.childCount - 1 downTo 0) {
+            if (playerHost.getChildAt(i) is android.view.SurfaceView) playerHost.removeViewAt(i)
+        }
+        api?.destroy()
+        api = null
+    }
+
     private fun onMenuRow(row: PanelAdapter.Row) {
         val n = native ?: return
         val key = row.key ?: return
@@ -818,6 +943,9 @@ class MainActivity : AppCompatActivity(), IgApi.Listener, NativeMode.Ui {
             key == "home" -> changeScreen(Screen.HOME)
             key == "feed" -> { closePanel(); n.backToFeed() }
             key == "search" -> search()
+            key == "profiles" -> chooseProfile()
+            key.startsWith("linked:") -> selectLinked(key.substringAfter(':'))
+            key == "other" -> swapBrowser()
             key == "settings" -> changeScreen(Screen.SETTINGS)
             key == "history" -> changeScreen(Screen.HISTORY)
             key == "clear" -> {
@@ -967,7 +1095,10 @@ class MainActivity : AppCompatActivity(), IgApi.Listener, NativeMode.Ui {
         super.onResume()
         foreground = true
         installer.resume()?.let(::showToast)
-        if (mode == Mode.LOGIN && !deadLogin) web.onResume()
+        if (mode == Mode.LOGIN && !deadLogin) {
+            web.onResume()
+            scheduleLoginCheck()
+        }
         scheduleProgress()
         scheduleSleep()
         ambient.start()
@@ -978,13 +1109,14 @@ class MainActivity : AppCompatActivity(), IgApi.Listener, NativeMode.Ui {
         cancelTap()
         handler.removeCallbacks(progress)
         native?.checkpoint()
-        CookieManager.getInstance().flush()
+        profiles.cookies.flush()
         ambient.stop()
         if (!deadLogin) web.onPause()
         super.onPause()
     }
 
     override fun onDestroy() {
+        closeChooser()
         dialog?.dismiss()
         handler.removeCallbacksAndMessages(null)
         native?.destroy()

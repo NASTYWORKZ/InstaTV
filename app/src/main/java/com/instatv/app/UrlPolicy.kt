@@ -15,6 +15,12 @@ object UrlPolicy {
         return h == "instagram.com" || h.endsWith(".instagram.com")
     }
 
+    /** Show local sign-in help instead of silently discarding a Facebook navigation. */
+    fun isFacebookSignInHost(scheme: String?, host: String?): Boolean {
+        val h = host?.lowercase()?.trimEnd('.') ?: return false
+        return scheme.equals("https", ignoreCase = true) && (h == "facebook.com" || h.endsWith(".facebook.com"))
+    }
+
     /** URLs scraped from the page (collections, playlist) must be https://www.instagram.com/... */
     fun isInstagramContentUrl(url: String?): Boolean {
         if (url.isNullOrEmpty() || url.length > 2048) return false

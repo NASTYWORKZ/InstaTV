@@ -6,6 +6,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class UrlPolicyTest {
+    @Test fun facebookNavigationShowsHelpWithoutGrantingAccess() {
+        assertTrue(UrlPolicy.isFacebookSignInHost("https", "www.facebook.com"))
+        assertTrue(UrlPolicy.isFacebookSignInHost("https", "facebook.com"))
+        assertFalse(UrlPolicy.isFacebookSignInHost("https", "notfacebook.com"))
+        assertFalse(UrlPolicy.isFacebookSignInHost("https", "facebook.com.example.org"))
+        assertFalse(UrlPolicy.isFacebookSignInHost("http", "m.facebook.com"))
+        assertFalse(UrlPolicy.isAllowedNavigation("https", "www.facebook.com"))
+    }
+
     @Test fun allowsInstagramHosts() {
         assertTrue(UrlPolicy.isAllowedNavigation("https", "www.instagram.com"))
         assertTrue(UrlPolicy.isAllowedNavigation("https", "instagram.com"))
