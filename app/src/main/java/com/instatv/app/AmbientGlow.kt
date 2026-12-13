@@ -16,6 +16,9 @@ import kotlin.math.roundToInt
  * edge ([EDGE_LEVEL] of the brightness next to the video).
  */
 class AmbientGlow {
+    var brightness = GAIN
+    var intensity = EDGE_LEVEL
+    var responseMs = TAU_MS
     // r, g, b per zone, side 0 = left, 1 = right
     private val cur = Array(2) { FloatArray(ZONES * 3) }
     private val target = Array(2) { FloatArray(ZONES * 3) }
@@ -48,7 +51,7 @@ class AmbientGlow {
 
     /** Eases every zone toward its target over [dtMs]; returns true if anything visibly changed. */
     fun step(dtMs: Long): Boolean {
-        val a = (1.0 - exp(-dtMs.coerceAtLeast(0L) / TAU_MS)).toFloat()
+        val a = (1.0 - exp(-dtMs.coerceAtLeast(0L) / responseMs)).toFloat()
         var changed = false
         for (side in 0..1) {
             val c = cur[side]; val t = target[side]
@@ -86,7 +89,7 @@ class AmbientGlow {
             for (x in 0 until OUT_W) {
                 // 0 at the video edge, 1 at the screen edge
                 val d = if (leftSide) (OUT_W - 1 - x) / (OUT_W - 1f) else x / (OUT_W - 1f)
-                val k = GAIN * (1f - (1f - EDGE_LEVEL) * smooth(d))
+                val k = brightness * (1f - (1f - intensity) * smooth(d))
                 out[y * OUT_W + x] = rgb(r * k, g * k, b * k)
             }
         }
@@ -96,19 +99,18 @@ class AmbientGlow {
         const val ZONES = 3
         const val ZONE_SPAN = 0.6f        // each zone averages 60% of the frame height: heavy overlap
         const val EDGE_FRACTION = 0.15f
-        const val TAU_MS = 300.0
+        const val TAU_MS = 95.0
         const val GAIN = 0.6f             // overall darkening so the glow never overpowers the video
         const val EDGE_LEVEL = 0.55f      // brightness at the screen edge relative to next to the video
         const val OUT_W = 32
         const val OUT_H = 32
 
-        /** Delay to the next tick: every frame while the glow moves, else only as often as there is work. */
-        fun tickDelay(moving: Boolean, active: Boolean, frameMs: Long, sampleMs: Long, idleMs: Long): Long =
-            when {
-                moving -> frameMs
-                active -> sampleMs
-                else -> idleMs
-            }
+        fun tickDelay(moving: Boolean, active: Boolean, busy: Boolean, frameMs: Long, untilSample: Long): Long? {
+            if (!moving && !active) return null
+            if (!active || busy) return frameMs
+            val remaining = untilSample.coerceAtLeast(5L)
+            return if (moving) minOf(frameMs, remaining) else remaining
+        }
 
         private fun smooth(t: Float): Float {
             val x = t.coerceIn(0f, 1f)

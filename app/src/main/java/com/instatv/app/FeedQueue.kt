@@ -7,7 +7,8 @@ package com.instatv.app
  * - the next page is wanted only when at most [prefetchAt] items remain after the current one;
  * - at least [minGapMs] between page requests, and a failed request waits [retryGapMs];
  * - two pages in a row that add nothing new and skip nothing end the list (no tight loop on a repeating feed);
- * - only [keepBehind] items behind the current one are kept (their keys stay, so they are not added again);
+ * - only [keepBehind] items behind the current one are kept;
+ * - all queued keys and the last [maxRecentKeys] retired keys are remembered;
  * - the list ends at [maxItems] items.
  */
 class FeedQueue<T>(
@@ -17,9 +18,15 @@ class FeedQueue<T>(
     private val retryGapMs: Long = 15_000,
     private val maxItems: Int = 1_000,
     private val keepBehind: Int = 20,
+    private val maxRecentKeys: Int = 2_000,
 ) {
+    init {
+        require(maxRecentKeys >= 0)
+    }
+
     private val list = ArrayList<T>()
-    private val keys = HashSet<String>()
+    private val queuedKeys = HashSet<String>()
+    private val recentKeys = LinkedHashSet<String>()
     private var lastPageKeys: List<String> = emptyList()
     private var emptyPages = 0
     private var lastRequestAt = Long.MIN_VALUE / 2
@@ -57,6 +64,16 @@ class FeedQueue<T>(
         return cursor
     }
 
+    /** Resume before page one. Keep the feed cursor empty and deduplicate this reel on page one. */
+    fun seed(item: T) {
+        check(list.isEmpty() && !loading && cursor == null)
+        val k = key(item)
+        list.add(item)
+        queuedKeys.add(k)
+        lastPageKeys = listOf(k)
+        index = 0
+    }
+
     /** Adds a page (duplicates dropped). Returns how many items were new. */
     fun append(page: Page<T>): Int {
         loading = false
@@ -65,8 +82,8 @@ class FeedQueue<T>(
         val pageKeys = ArrayList<String>()
         for (it in page.items) {
             val k = key(it)
-            pageKeys.add(k)
-            if (list.size < maxItems && keys.add(k)) {
+            if (pageKeys.size < SEEN_HINT_LIMIT) pageKeys.add(k)
+            if (list.size < maxItems && k !in recentKeys && queuedKeys.add(k)) {
                 list.add(it)
                 added++
             }
@@ -84,7 +101,7 @@ class FeedQueue<T>(
         lastFailed = true
     }
 
-    /** Keys of the last page, for "seen" de-duplication hints in the next request. */
+    /** First keys of the last page, up to the feed API's request limit. */
     val lastKeys: List<String> get() = lastPageKeys
 
     fun next(): T? {
@@ -108,20 +125,32 @@ class FeedQueue<T>(
     }
 
     /**
-     * Puts [item] in the current item's place (e.g. the same reel with fresh video URLs). The old key stays
-     * known, like a trimmed item's, so the old item is not added again. False when there is no current item.
+     * Puts [item] in the current item's place and remembers the old key if it changed.
+     * Returns false if there is no current item or another queued item already has the new key.
      */
     fun replaceCurrent(item: T): Boolean {
         if (index !in list.indices) return false
+        val oldKey = key(list[index])
+        val newKey = key(item)
+        if (newKey != oldKey) {
+            if (!queuedKeys.add(newKey)) return false
+            recentKeys.remove(newKey)
+            retire(oldKey)
+        }
         list[index] = item
-        keys.add(key(item))
         return true
     }
 
-    /** Drops the items more than [keepBehind] positions behind the current one; their keys stay in [keys]. */
+    private fun retire(key: String) {
+        queuedKeys.remove(key)
+        recentKeys.add(key)
+        if (recentKeys.size > maxRecentKeys) recentKeys.remove(recentKeys.first())
+    }
+
     private fun trimBehind() {
         val drop = index - keepBehind
         if (drop <= 0) return
+        for (i in 0 until drop) retire(key(list[i]))
         list.subList(0, drop).clear()
         index -= drop
     }
@@ -131,9 +160,13 @@ class FeedQueue<T>(
      * endless feed: the cursor stays past the dropped items, so a finite list would never get them back.
      */
     fun dropAfterCurrent() {
-        while (list.size > index + 1) keys.remove(key(list.removeAt(list.size - 1)))
+        while (list.size > index + 1) queuedKeys.remove(key(list.removeAt(list.size - 1)))
         if (cursor != null && list.size < maxItems) hasMore = true
         emptyPages = 0
+    }
+
+    private companion object {
+        const val SEEN_HINT_LIMIT = 20
     }
 }
 

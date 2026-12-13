@@ -11,13 +11,19 @@ import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.URLEncoder
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
+
+data class SearchUser(val id: String, val username: String, val name: String)
 
 /**
  * Instagram's own web endpoints (docs/ig-web-api-notes.md), called with fetch() from a tiny hidden
@@ -25,77 +31,149 @@ import java.util.concurrent.Executors
  * browser's own; no token ever reaches Kotlin. Replies come back through a JS bridge, are parsed off
  * the main thread by [IgParse] and delivered on the main thread.
  *
- * Safety: one request at a time with a short gap between them, a timeout per request, and a breaker:
- * HTTP 401/403/429, a login / challenge redirect, or two unusable replies in a row stop all calls for
- * good ([refused]) and tell the [Listener]. Writes are never retried.
+ * Requests are serial and paced. Transport failures can retry reads once. An Instagram refusal or
+ * repeated unusable replies from required endpoints stop the API and notify the [Listener].
  */
 @SuppressLint("SetJavaScriptEnabled")
-class IgApi(context: Context, host: ViewGroup, setup: (WebView) -> Unit, private val listener: Listener) {
+class IgApi(
+    private val context: Context,
+    private val host: ViewGroup,
+    private val setup: (WebView) -> Unit,
+    private val listener: Listener,
+) {
 
     interface Listener {
-        /** hard: Instagram refused us (remembered); false: unusable replies, this session only. */
+        /** [IgApi.refusalReason] is set before the listener runs. */
         fun onApiRefused(hard: Boolean)
     }
 
     private class Call(
-        val id: Int,
-        val spec: JSONObject,
+        var spec: JSONObject,
         val write: Boolean,
-        val soft: Boolean,      // optional feature: a non-200 / unparseable reply does not count towards the breaker
+        val soft: Boolean,
         val parse: (String) -> Any?,
+        val fallback: JSONObject?,
         val done: (Any?) -> Unit,
-    )
+    ) {
+        var attempts = 0
+    }
+
+    private class BridgePage(val id: Int, val view: WebView) {
+        var injecting = false
+        var ready = false
+        var resetSessionData = false
+    }
+
+    private class Attempt(val id: Int, val pageId: Int, val call: Call) {
+        var received = false
+        var parsing: Future<*>? = null
+    }
 
     private val main = Handler(Looper.getMainLooper())
     private val io = Executors.newSingleThreadExecutor()
     private val script: String = context.assets.open("igapi.js").bufferedReader().use { it.readText() }
-    private val web: WebView = WebView(context)
     private val queue = ArrayDeque<Call>()
-    private var inFlight: Call? = null
-    private var nextId = 1
-    private var ready = false
+    private val usernames = object : LinkedHashMap<String, String>(MAX_CACHED_USERS, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean = size > MAX_CACHED_USERS
+    }
+    private var bridge: BridgePage? = null
+    private var inFlight: Attempt? = null
+    private var nextAttemptId = 1
+    private var nextPageId = 1
+    private var parkAttempts = 0
     private val streak = BadStreak(MAX_BAD_IN_ROW)
-    private var lastDone = 0L
+    private var nextPumpAt = 0L
     private var destroyed = false
-    private val timeout = Runnable { inFlight?.let { finish(it, null, bad = true) } }
+    private val requestTimeout = Runnable {
+        inFlight?.let { a ->
+            val page = bridge
+            if (a.received) finish(a, null)
+            else if (page != null) loseBridge(page)
+        }
+    }
+    private val parkTimeout = Runnable { bridge?.takeUnless { it.ready }?.let(::loseBridge) }
+    private val startupDeadline = Runnable { failStartup() }
     private val pumpRunnable = Runnable { pump() }
 
-    /** Set once Instagram refused us; nothing is sent after that. */
-    var refused = false
+    var refusalReason: ApiBreaker.Refusal? = null
         private set
+    val refused: Boolean get() = refusalReason != null
 
-    init {
-        web.isFocusable = false
-        web.isFocusableInTouchMode = false
-        web.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-        web.visibility = View.INVISIBLE
-        host.addView(web, 0, FrameLayout.LayoutParams(1, 1))
-        setup(web)
-        web.settings.apply {
+    private fun openBridge() {
+        if (parkAttempts == 0) main.postDelayed(startupDeadline, STARTUP_MS)
+        parkAttempts++
+        val view = WebView(context)
+        val page = BridgePage(nextPageId++, view)
+        bridge = page
+        view.isFocusable = false
+        view.isFocusableInTouchMode = false
+        view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        view.visibility = View.INVISIBLE
+        setup(view)
+        view.settings.apply {
             mediaPlaybackRequiresUserGesture = true
             blockNetworkImage = true
             loadsImagesAutomatically = false
         }
-        web.addJavascriptInterface(Native(), "InstaTVApi")
-        web.webViewClient = object : WebViewClient() {
-            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
-                request.url.toString() != PARK_URL   // the park page only; it never navigates itself
+        view.addJavascriptInterface(Native(page.id), "InstaTVApi")
+        view.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                val url = request.url.toString()
+                if (request.isForMainFrame && url == PARK_URL) return false
+                if (request.isForMainFrame) main.post { unexpectedNavigation(page, url) }
+                return true
+            }
+
+            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                if (request.isForMainFrame) unexpectedNavigation(page, request.url.toString())
+            }
+
+            override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+                if (bridge !== page || !request.isForMainFrame) return
+                val reason = ApiBreaker.refusalForStatus(response.statusCode, soft = false)
+                    ?: ApiBreaker.refusalForUrl(request.url.toString())
+                if (reason != null) refuse(reason) else loseBridge(page)
+            }
 
             override fun onPageFinished(view: WebView, url: String?) {
-                if (url != PARK_URL) return
-                web.evaluateJavascript(script) { r ->
-                    ready = r == "true"
-                    if (ready) pump()
+                if (bridge !== page) return
+                val currentUrl = view.url
+                if (url != PARK_URL || currentUrl != PARK_URL) {
+                    unexpectedNavigation(page, if (url != PARK_URL) url else currentUrl)
+                    return
+                }
+                if (page.injecting) return
+                page.injecting = true
+                try {
+                    view.evaluateJavascript(script) { result ->
+                        if (bridge !== page) return@evaluateJavascript
+                        if (result == "true" && view.url == PARK_URL) {
+                            page.ready = true
+                            clearStartup()
+                            schedulePump()
+                        } else {
+                            loseBridge(page)
+                        }
+                    }
+                } catch (e: RuntimeException) {
+                    loseBridge(page)
                 }
             }
 
             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
-                ready = false
-                inFlight?.let { finish(it, null, bad = false) }
-                return true   // the activity's main WebView handler recreates everything
+                loseBridge(page)
+                return true
             }
         }
-        web.loadUrl(PARK_URL)
+        host.addView(view, 0, FrameLayout.LayoutParams(1, 1))
+        main.postDelayed(parkTimeout, PARK_ATTEMPT_MS)
+        view.loadUrl(PARK_URL)
+    }
+
+    private fun unexpectedNavigation(page: BridgePage, url: String?) {
+        if (bridge !== page) return
+        val reason = ApiBreaker.refusalForUrl(url)
+        if (reason != null) refuse(reason) else loseBridge(page)
     }
 
     // ---- reads ----
@@ -119,6 +197,59 @@ class IgApi(context: Context, host: ViewGroup, setup: (WebView) -> Unit, private
         rest("/api/v1/media/$pk/comments/?can_support_threading=true&permalink_enabled=false", IgParse::comments, cb)
     }
 
+    /** Account suggestions in Instagram's order. Null means the search could not be completed. */
+    fun searchUsers(query: String, cb: (List<SearchUser>?) -> Unit) {
+        val q = query.trim().removePrefix("@").trim()
+        if (q.isEmpty()) { main.post { cb(emptyList()) }; return }
+        if (q.length > MAX_QUERY) { main.post { cb(null) }; return }
+        val vars = JSONObject().put("hasQuery", true).put("data", JSONObject()
+            .put("context", "blended").put("include_reel", "true").put("query", q)
+            .put("rank_token", "").put("search_surface", "web_top_search"))
+        val spec = gqlSpec("PolarisSearchBoxRefetchableQuery", DOC_SEARCH, vars)
+            .put("route", "comet.igweb.PolarisExploreRoute")
+            .put("root", "xdt_api__v1__fbsearch__topsearch_connection")
+        val fallback = restSpec("/web/search/topsearch/?context=blended&include_reel=false&query=" + URLEncoder.encode(q, "UTF-8"))
+        enqueue(spec, write = false, soft = true, parse = IgParse::searchUsers, fallback = fallback) { users ->
+            users?.forEach { usernames[it.id] = it.username }
+            cb(users)
+        }
+    }
+
+    private var profile: ProfileGrid? = null
+
+    fun cancelProfile() {
+        profile?.destroy()
+        profile = null
+    }
+
+    /** Resolve visible grid links a few at a time, using the same media reader as history. */
+    fun userReels(id: String, after: String?, cb: (Page<Reel>?) -> Unit) {
+        val username = usernames[id]
+        if (username == null || refused || destroyed) return cb(null)
+        fun chunk(ids: List<String>) {
+            val items = arrayListOf<Reel>()
+            val take = ids.take(if (after == null) 1 else 2)
+            fun step(i: Int) {
+                if (destroyed || refused) return cb(null)
+                if (i == take.size) {
+                    val left = ids.drop(i)
+                    return cb(Page(items, left.takeIf { it.isNotEmpty() }?.joinToString(","), left.isNotEmpty(), i - items.size))
+                }
+                reelInfo(take[i]) { r ->
+                    if (r != null && r.user.equals(username, ignoreCase = true)) items.add(r)
+                    step(i + 1)
+                }
+            }
+            step(0)
+        }
+        if (after != null) return chunk(after.split(',').take(24).filter { PK.matches(it) })
+        cancelProfile()
+        profile = ProfileGrid(host, setup, username) { ids ->
+            profile = null
+            if (ids == null) cb(null) else chunk(ids)
+        }.also { it.start() }
+    }
+
     fun collections(cb: (Page<IgCollection>?) -> Unit) {
         val vars = JSONObject()
             .put("collection_types", JSONArray(listOf("ALL_MEDIA_AUTO_COLLECTION", "MEDIA")))
@@ -130,7 +261,7 @@ class IgApi(context: Context, host: ViewGroup, setup: (WebView) -> Unit, private
     fun collectionItems(c: IgCollection, maxId: String?, cb: (Page<Reel>?) -> Unit) {
         if (!c.all && !PK.matches(c.id)) return cb(null)
         val base = if (c.all) "/api/v1/feed/saved/posts/" else "/api/v1/feed/collection/${c.id}/posts/"
-        val q = if (maxId != null) "?max_id=" + java.net.URLEncoder.encode(maxId, "UTF-8") else ""
+        val q = if (maxId != null) "?max_id=" + URLEncoder.encode(maxId, "UTF-8") else ""
         rest(base + q, IgParse::mediaPage, cb)
     }
 
@@ -233,130 +364,228 @@ class IgApi(context: Context, host: ViewGroup, setup: (WebView) -> Unit, private
     }
 
     private fun <T> gql(name: String, doc: String, vars: JSONObject, write: Boolean, parse: (String) -> T, cb: (T?) -> Unit) {
-        val spec = JSONObject().put("kind", "gql").put("name", name).put("doc", doc).put("vars", vars)
-        enqueue(spec, write, false, parse, cb)
+        enqueue(gqlSpec(name, doc, vars), write, false, parse, cb = cb)
     }
+
+    private fun gqlSpec(name: String, doc: String, vars: JSONObject): JSONObject =
+        JSONObject().put("kind", "gql").put("name", name).put("doc", doc).put("vars", vars)
 
     private fun <T> rest(path: String, parse: (String) -> T, cb: (T?) -> Unit, soft: Boolean = false) {
-        enqueue(JSONObject().put("kind", "rest").put("path", path), false, soft, parse, cb)
+        enqueue(restSpec(path), false, soft, parse, cb = cb)
     }
 
+    private fun restSpec(path: String): JSONObject = JSONObject().put("kind", "rest").put("path", path)
+
     @Suppress("UNCHECKED_CAST")
-    private fun <T> enqueue(spec: JSONObject, write: Boolean, soft: Boolean, parse: (String) -> T, cb: (T?) -> Unit) {
-        if (refused || destroyed) {
+    private fun <T> enqueue(
+        spec: JSONObject,
+        write: Boolean,
+        soft: Boolean,
+        parse: (String) -> T,
+        fallback: JSONObject? = null,
+        cb: (T?) -> Unit,
+    ) {
+        if (Looper.myLooper() != main.looper) {
+            main.post { enqueue(spec, write, soft, parse, fallback, cb) }
+            return
+        }
+        if (refused || destroyed || queue.size >= MAX_QUEUE) {
             main.post { cb(null) }
             return
         }
-        if (queue.size >= MAX_QUEUE) {
-            main.post { cb(null) }
-            return
-        }
-        queue.addLast(Call(nextId++, spec, write, soft, parse) { cb(it as T?) })
-        pump()
+        queue.addLast(Call(spec, write, soft, parse, fallback) { cb(it as T?) })
+        schedulePump()
     }
 
     private fun pump() {
-        if (refused || destroyed || !ready || inFlight != null || queue.isEmpty()) return
-        val wait = lastDone + GAP_MS - SystemClock.uptimeMillis()
-        if (wait > 0) {
-            main.removeCallbacks(pumpRunnable)
-            main.postDelayed(pumpRunnable, wait)
+        if (refused || destroyed || inFlight != null || queue.isEmpty()) return
+        val page = bridge
+        if (page == null) {
+            try {
+                openBridge()
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "could not open API bridge", e)
+                releaseBridge()
+                parkFailed()
+            }
             return
         }
+        if (!page.ready) return
+        if (page.view.url != PARK_URL) { loseBridge(page); return }
         val c = queue.removeFirst()
-        inFlight = c
-        main.postDelayed(timeout, TIMEOUT_MS)
-        Log.i(TAG, "call ${c.id} ${c.spec.optString("name").ifEmpty { c.spec.optString("appid").substringAfterLast('.') }.ifEmpty { c.spec.optString("path").substringBefore('?') }}")
-        web.evaluateJavascript("(function(){try{return IgApi.run(${c.id}," + c.spec.toString() + ")}catch(e){return false}})()") { r ->
-            if (r != "true" && inFlight === c) finish(c, null, bad = true)
+        val a = Attempt(nextAttemptId++, page.id, c)
+        inFlight = a
+        c.attempts++
+        main.postDelayed(requestTimeout, REQUEST_TIMEOUT_MS)
+        val reset = page.resetSessionData
+        page.resetSessionData = false
+        try {
+            page.view.evaluateJavascript("(function(){try{return IgApi.run(${a.id},${c.spec},$reset)}catch(e){return false}})()") { r ->
+                if (r != "true" && inFlight === a && !a.received) loseBridge(page)
+            }
+        } catch (e: RuntimeException) {
+            loseBridge(page)
         }
     }
 
-    /** Main thread. [result] null = failed; [bad] counts towards the breaker. */
-    private fun finish(c: Call, result: Any?, bad: Boolean) {
-        if (inFlight !== c) return
-        main.removeCallbacks(timeout)
+    private fun schedulePump(delay: Long = 0L) {
+        val now = SystemClock.uptimeMillis()
+        nextPumpAt = maxOf(nextPumpAt, now + delay)
+        main.removeCallbacks(pumpRunnable)
+        if (!destroyed && !refused && inFlight == null && queue.isNotEmpty()) {
+            main.postAtTime(pumpRunnable, nextPumpAt)
+        }
+    }
+
+    private fun clearStartup() {
+        main.removeCallbacks(parkTimeout)
+        main.removeCallbacks(startupDeadline)
+        parkAttempts = 0
+    }
+
+    private fun releaseBridge() {
+        val view = bridge?.view ?: return
+        bridge = null
+        main.removeCallbacks(parkTimeout)
+        host.removeView(view)
+        view.destroy()
+    }
+
+    private fun loseBridge(page: BridgePage) {
+        if (bridge !== page) return
+        releaseBridge()
+        if (!page.ready) {
+            parkFailed()
+            return
+        }
+        schedulePump(RECOVERY_GAP_MS)
+        inFlight?.let { a ->
+            // A reply already delivered to the parser remains valid after the renderer exits.
+            if (!a.received) finish(a, null, retry = true)
+        }
+    }
+
+    private fun parkFailed() {
+        if (parkAttempts >= MAX_PARK_ATTEMPTS) failStartup() else schedulePump(RECOVERY_GAP_MS)
+    }
+
+    private fun failStartup() {
+        Log.w(TAG, "API bridge did not become ready")
+        releaseBridge()
+        clearStartup()
+        failQueue()
+    }
+
+    private fun clearAttempt() {
+        main.removeCallbacks(requestTimeout)
+        inFlight?.parsing?.cancel(false)
         inFlight = null
-        lastDone = SystemClock.uptimeMillis()
-        if (bad) {
-            web.evaluateJavascript("(function(){try{return IgApi.reset()}catch(e){return false}})()", null)
-            if (streak.bad()) {
-                refuse("unusable replies", hard = false, current = c)
+    }
+
+    private fun finish(a: Attempt, result: Any?, bad: Boolean = false, retry: Boolean = false, fallback: Boolean = false) {
+        if (inFlight !== a) return
+        val c = a.call
+        if (ApiBreaker.canRetry(c.write, c.attempts)) {
+            val alternate = c.fallback?.takeIf { fallback }
+            if (retry || alternate != null) {
+                if (alternate != null) c.spec = alternate
+                clearAttempt()
+                queue.addFirst(c)
+                schedulePump(RETRY_GAP_MS)
                 return
             }
-        } else if (result != null) {
+        }
+        if (bad && ApiBreaker.countsUnusable(c.write, c.soft)) {
+            bridge?.resetSessionData = true
+            if (streak.bad()) {
+                refuse(ApiBreaker.Refusal.UNUSABLE_REPLIES)
+                return
+            }
+        } else if (result != null && result != false) {
             streak.good()
         }
+        clearAttempt()
+        schedulePump(GAP_MS)
         c.done(result)
-        pump()
     }
 
-    /** Stops every call for good: refused is set and the queue cleared before any callback runs. */
-    private fun refuse(reason: String, hard: Boolean, current: Call) {
-        if (refused) return
-        refused = true
-        Log.w(TAG, "refused: $reason")
-        main.removeCallbacks(timeout)
+    private fun failQueue(current: Call? = null) {
+        main.removeCallbacks(pumpRunnable)
         val pending = queue.toList()
         queue.clear()
-        inFlight = null
-        current.done(null)
+        current?.done?.invoke(null)
         pending.forEach { it.done(null) }
-        listener.onApiRefused(hard)
     }
 
-    private fun onReply(id: Int, status: Int, url: String, redirected: Boolean, body: String) {
-        val c = inFlight
-        if (c == null || c.id != id) return
-        Log.i(TAG, "reply $id status=$status len=${body.length}")
-        when (ApiBreaker.verdict(status, isLoginUrl(url), c.write, c.soft)) {
-            ApiBreaker.Verdict.REFUSE -> refuse(if (status == -1) "refused" else "http $status", hard = true, current = c)
-            ApiBreaker.Verdict.COUNT -> finish(c, null, bad = true)
-            ApiBreaker.Verdict.IGNORE -> finish(c, null, bad = false)
-            ApiBreaker.Verdict.PARSE -> io.execute {
-                val (value, bad) = try {
-                    Pair(c.parse(body), false)
-                } catch (e: IgParse.BadResponse) {
-                    Pair(null, true)
-                } catch (e: Exception) {
-                    Pair(null, true)
-                }
-                main.post {
-                    if (ApiBreaker.loginRequired(body, parseFailed = bad, write = c.write, ok = value == true)) {
-                        if (inFlight === c) {
-                            refuse("login required", hard = true, current = c)
-                        }
-                    } else {
-                        finish(c, value, bad && !c.soft)
-                    }
-                }
+    private fun refuse(reason: ApiBreaker.Refusal) {
+        if (refused || destroyed) return
+        cancelProfile()
+        refusalReason = reason
+        Log.w(TAG, "refused: $reason")
+        val current = inFlight?.call
+        clearAttempt()
+        clearStartup()
+        releaseBridge()
+        failQueue(current)
+        if (!destroyed) listener.onApiRefused(reason != ApiBreaker.Refusal.UNUSABLE_REPLIES)
+    }
+
+    private fun onReply(a: Attempt, status: Int, url: String?, body: String?) {
+        a.received = true
+        Log.i(TAG, "reply ${a.id} status=$status len=${body?.length ?: 0}")
+        val c = a.call
+        val refusal = if (status == 429) ApiBreaker.Refusal.RATE_LIMITED else ApiBreaker.refusalForUrl(url)
+            ?: ApiBreaker.refusalForStatus(status, soft = true)
+        if (refusal != null) { refuse(refusal); return }
+        val verdict = ApiBreaker.verdict(status, loginUrl = false, write = c.write, soft = c.soft)
+        if (verdict == ApiBreaker.Verdict.RETRY) { finish(a, null, retry = true); return }
+        val alternateStatus = status in FALLBACK_STATUSES
+        if (verdict == ApiBreaker.Verdict.IGNORE && status !in 400..499 && !alternateStatus) {
+            finish(a, null)
+            return
+        }
+        a.parsing = io.submit {
+            val parse = verdict == ApiBreaker.Verdict.PARSE
+            val text = body?.takeIf { it.length <= MAX_BODY }
+            var badResponse = parse
+            val value = if (parse && text != null) try {
+                c.parse(text).also { badResponse = false }
+            } catch (e: Exception) {
+                null
+            } else null
+            val bodyRefusal = if (value == null || value == false) text?.let(ApiBreaker::refusalForBody) else null
+            main.post {
+                if (inFlight !== a) return@post
+                val reason = bodyRefusal ?: ApiBreaker.refusalForStatus(status, c.soft)
+                if (reason != null) refuse(reason)
+                else finish(a, value, bad = badResponse || verdict == ApiBreaker.Verdict.COUNT,
+                    fallback = badResponse || alternateStatus)
             }
         }
     }
 
     fun destroy() {
+        if (destroyed) return
         destroyed = true
-        main.removeCallbacks(timeout)
-        main.removeCallbacks(pumpRunnable)
+        main.removeCallbacksAndMessages(null)
         queue.clear()
-        inFlight = null
-        io.shutdown()
-        web.destroy()
+        cancelProfile()
+        usernames.clear()
+        clearAttempt()
+        releaseBridge()
+        io.shutdownNow()
     }
 
     /** Public so WebView's JavaScript bridge can reflect on it; only [reply] is exposed. */
-    inner class Native {
+    inner class Native(private val pageId: Int) {
         @JavascriptInterface
-        fun reply(id: Int, status: Int, url: String?, redirected: Boolean, body: String?) {
-            if ((body?.length ?: 0) > MAX_BODY) {
-                main.post { inFlight?.takeIf { it.id == id }?.let { finish(it, null, bad = true) } }
-                return
-            }
-            val b = body ?: ""
-            val u = url ?: ""
+        fun reply(id: Int, status: Int, url: String?, body: String?) {
             main.post {
-                // Only trust replies while the bridge page is the park page itself.
-                if (web.url == PARK_URL) onReply(id, status, u, redirected, b)
+                val a = inFlight ?: return@post
+                val page = bridge ?: return@post
+                if (a.id == id && !a.received && a.pageId == pageId && page.id == pageId && page.view.url == PARK_URL) {
+                    onReply(a, status, url, body)
+                }
             }
         }
     }
@@ -365,13 +594,22 @@ class IgApi(context: Context, host: ViewGroup, setup: (WebView) -> Unit, private
         private const val TAG = "InstaTV-Api"
         const val PARK_URL = "https://www.instagram.com/robots.txt"
         private const val CONTAINER = "clips_viewer_clips_tab"
-        private const val TIMEOUT_MS = 25_000L
+        private const val STARTUP_MS = 15_000L
+        private const val PARK_ATTEMPT_MS = 7_000L
+        private const val MAX_PARK_ATTEMPTS = 2
+        private const val REQUEST_TIMEOUT_MS = 11_000L // JavaScript aborts the fetch at 9 seconds
         private const val GAP_MS = 400L
+        private const val RECOVERY_GAP_MS = 700L
+        private const val RETRY_GAP_MS = 900L
         private const val MAX_QUEUE = 8
         private const val MAX_BAD_IN_ROW = 2
         private const val LIKED_CHUNK = 3
         private const val MAX_BODY = 8_000_000
+        private const val MAX_QUERY = 100
+        private const val MAX_CURSOR = 2000
+        private const val MAX_CACHED_USERS = 120
         private val PK = Regex("^[0-9]{1,30}$")
+        private val FALLBACK_STATUSES = setOf(404, 405, 410, 501, ApiBreaker.TOKENS_UNAVAILABLE)
 
         // Doc ids as used by instagram.com on 2026-11-22 (see docs/ig-web-api-notes.md).
         const val DOC_FEED = "40684727481141196"
@@ -383,6 +621,7 @@ class IgApi(context: Context, host: ViewGroup, setup: (WebView) -> Unit, private
         const val DOC_ADD_TO_COLLECTION = "39663440886576281"
         const val DOC_COMMENT_LIKE = "25746541371686622"
         const val DOC_COMMENT_UNLIKE = "26466515576331833"
+        private const val DOC_SEARCH = "27706427925724183"
 
         private val SESSION = Regex("(?:^|;\\s*)sessionid=[^;\\s]")
 
@@ -390,9 +629,6 @@ class IgApi(context: Context, host: ViewGroup, setup: (WebView) -> Unit, private
         fun hasSession(): Boolean =
             CookieManager.getInstance().getCookie("https://www.instagram.com")?.let { SESSION.containsMatchIn(it) } == true
 
-        fun isLoginUrl(url: String?): Boolean {
-            val p = try { java.net.URI(url ?: return false).rawPath ?: "" } catch (e: Exception) { return false }
-            return p.startsWith("/accounts/login") || p.startsWith("/challenge") || p.startsWith("/checkpoint")
-        }
+        fun isLoginUrl(url: String?): Boolean = ApiBreaker.refusalForUrl(url) != null
     }
 }

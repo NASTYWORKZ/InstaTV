@@ -182,4 +182,32 @@ class FeedQueueTest {
         f.append(page("a", "b"))
         assertEquals(listOf("a", "b"), f.lastKeys)
     }
+
+    @Test fun expiredHistoryCanReenterWhileRecentAndQueuedKeysStayDeduplicated() {
+        val f = FeedQueue<String>({ it }, keepBehind = 1, maxRecentKeys = 2)
+        f.append(page("a", "b", "c", "d", "e", "f"))
+        f.moveTo(4) // a, b, c retire, leaving b and c in history
+        assertEquals(1, f.append(page("a", "b", "c", "d", "e", "f", "a")))
+        assertEquals(listOf("d", "e", "f", "a"), f.items)
+        assertEquals("e", f.current)
+    }
+
+    @Test fun replacementKeysFollowTheSameHistoryBoundAndDroppedItemsCanRefill() {
+        val f = FeedQueue<String>({ it }, maxRecentKeys = 1)
+        f.append(page("a", "b", "c"))
+        assertFalse(f.replaceCurrent("b"))
+        assertTrue(f.replaceCurrent("x"))
+        assertTrue(f.replaceCurrent("y")) // x retires and evicts a
+        f.dropAfterCurrent()
+        assertEquals(3, f.append(page("a", "b", "c", "x", "y")))
+        assertEquals(listOf("y", "a", "b", "c"), f.items)
+    }
+
+    @Test fun onlyTheServerHintLimitIsRetainedFromLargePages() {
+        val f = q()
+        val keys = List(60) { "reel-$it" }
+        assertEquals(60, f.append(Page(keys, "p2", true)))
+        assertEquals(keys.take(20), f.lastKeys)
+        assertEquals(0, f.append(page(keys.last())))
+    }
 }

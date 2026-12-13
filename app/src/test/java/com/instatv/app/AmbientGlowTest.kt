@@ -61,20 +61,24 @@ class AmbientGlowTest {
         assertEquals(0, g.zoneColor(true, 0) and 0xFFFFFF)
     }
 
-    /** frameMs 50, sampleMs 160, idleMs 500: all distinct, so a mix-up between them fails. */
-    private fun delay(moving: Boolean, active: Boolean) =
-        AmbientGlow.tickDelay(moving = moving, active = active, frameMs = 50L, sampleMs = 160L, idleMs = 500L)
-
-    @Test fun tickRunsEveryFrameWhileTheGlowMoves() {
-        assertEquals(50L, delay(moving = true, active = true))
-        assertEquals(50L, delay(moving = true, active = false))
+    @Test fun movingGlowDoesNotDelaySampling() {
+        assertEquals(33L, AmbientGlow.tickDelay(true, true, false, 33, 80))
+        assertEquals(14L, AmbientGlow.tickDelay(true, true, false, 33, 14))
+        assertEquals(33L, AmbientGlow.tickDelay(true, true, true, 33, 0))
     }
 
     @Test fun settledOnAVideoWaitsForTheNextSample() {
-        assertEquals(160L, delay(moving = false, active = true))
+        assertEquals(80L, AmbientGlow.tickDelay(false, true, false, 33, 80))
     }
 
-    @Test fun settledOffAVideoOnlyPollsSlowly() {
-        assertEquals(500L, delay(moving = false, active = false))
+    @Test fun settledWhilePausedDoesNotPoll() {
+        assertEquals(null, AmbientGlow.tickDelay(false, false, false, 33, 0))
+    }
+
+    @Test fun defaultResponseGetsMostOfTheWayToACutInOneHundredMs() {
+        val g = AmbientGlow()
+        g.setTargets(frame(), 20, 32)
+        g.step(100)
+        assertTrue((g.zoneColor(true, 1) shr 16 and 255) in 160..210)
     }
 }
