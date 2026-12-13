@@ -35,11 +35,11 @@ A short hint shows on screen when the app starts and whenever a panel opens.
 
 Works on Android TV / Google TV 7.1 or newer and Fire TV (Fire OS 6 or newer). There's one APK for all of them.
 
-1. Download `InstaTV-1.0.0.apk` from the [latest release](../../releases/latest).
+1. Download `InstaTV-1.1.0.apk` from the [latest release](../../releases/latest).
 2. Sideload it:
    - **Fire TV:** install the *Downloader* app, turn on *Settings → My Fire TV → Developer options → Install unknown apps* for Downloader, then open the APK's download link in Downloader.
    - **Android / Google TV:** use *Downloader*, *Send Files to TV*, or a file manager, and allow installs from that app when asked.
-   - **From a computer:** turn on network debugging on the TV, then run `adb connect <tv-ip>:5555` and `adb install InstaTV-1.0.0.apk`.
+   - **From a computer:** turn on network debugging on the TV, then run `adb connect <tv-ip>:5555` and `adb install -r InstaTV-1.1.0.apk`.
 3. Open InstaTV and log in on Instagram's own login page. Hold OK to get the pointer, select the fields and type with the TV keyboard. If your phone works as a remote for the TV (the Google TV or Fire TV app), you can type with your phone instead.
 
 You only log in once; the session is kept on the TV.

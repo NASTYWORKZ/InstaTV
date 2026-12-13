@@ -13,8 +13,8 @@ android {
         applicationId = "com.instatv.app"
         minSdk = 25
         targetSdk = 34
-        versionCode = 10
-        versionName = "1.0.0"
+        versionCode = 11
+        versionName = "1.1.0"
     }
 
     // Release signing comes from a keystore.properties file in the project root (never committed):
