@@ -44,15 +44,19 @@ object SaveToPlan {
     private val COLLECTION_PATH = Regex("^/([A-Za-z0-9._]{1,30})/saved/([^/]+)/(\\d+)/?$")
 }
 
-/** One-at-a-time policy for the shared hidden WebView. A save-to job is never interrupted. */
+/**
+ * One-at-a-time policy for the shared hidden WebView. A save-to job and a running Save toggle (a write,
+ * [runningWrite]) are never interrupted: everything else queues behind them. A running read or light
+ * job is replaced by a newer one.
+ */
 object BackgroundJobs {
     enum class Kind { COLLECTIONS, PLAYLIST, SAVE, SAVE_TO }
     enum class Decision { START, REPLACE, QUEUE, REJECT }
 
-    fun decide(running: Kind?, incoming: Kind, queued: List<Kind>): Decision = when {
+    fun decide(running: Kind?, incoming: Kind, queued: List<Kind>, runningWrite: Boolean = false): Decision = when {
         incoming == Kind.SAVE_TO && (running == Kind.SAVE_TO || Kind.SAVE_TO in queued) -> Decision.REJECT
         running == null -> Decision.START
-        running == Kind.SAVE_TO || incoming == Kind.SAVE_TO -> Decision.QUEUE
+        running == Kind.SAVE_TO || runningWrite || incoming == Kind.SAVE_TO -> Decision.QUEUE
         else -> Decision.REPLACE   // as before: the newer light job wins, the old one reports failure
     }
 

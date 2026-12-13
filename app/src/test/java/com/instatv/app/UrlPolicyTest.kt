@@ -61,13 +61,6 @@ class UrlPolicyTest {
         assertFalse(UrlPolicy.isVideoPage("https://evil.example/reels/"))
     }
 
-    @Test fun savedRoot() {
-        assertTrue(UrlPolicy.isSavedRoot("https://www.instagram.com/some.user/saved/"))
-        assertTrue(UrlPolicy.isSavedRoot("https://www.instagram.com/some.user/saved"))
-        assertFalse(UrlPolicy.isSavedRoot("https://www.instagram.com/some.user/saved/cars/123/"))
-        assertFalse(UrlPolicy.isSavedRoot("https://www.instagram.com/reels/"))
-    }
-
     @Test fun reelsFeed() {
         assertTrue(UrlPolicy.isReelsFeed("https://www.instagram.com/reels/"))
         assertTrue(UrlPolicy.isReelsFeed("https://www.instagram.com/reels/abc/"))
@@ -101,5 +94,30 @@ class UrlPolicyTest {
         assertEquals(null, UrlPolicy.reelCode("https://www.instagram.com/reels/"))
         assertEquals(null, UrlPolicy.reelCode("https://www.instagram.com/explore/"))
         assertEquals(null, UrlPolicy.reelCode("https://evil.example/reel/Df-OENng8lk/"))
+    }
+
+    @Test fun pageMessageUnpacksKindAndJson() {
+        assertEquals(Pair("comments", "[]"), UrlPolicy.unpackPageMessage("""{"k":"comments","d":"[]"}""", 1000))
+        assertEquals(
+            Pair("saveState", """{"code":"abc"}"""),
+            UrlPolicy.unpackPageMessage("""{"k":"saveState","d":"{\"code\":\"abc\"}"}""", 1000),
+        )
+    }
+
+    @Test fun pageMessageRejectsOtherShapes() {
+        assertEquals(null, UrlPolicy.unpackPageMessage(null, 1000))
+        assertEquals(null, UrlPolicy.unpackPageMessage("", 1000))
+        assertEquals(null, UrlPolicy.unpackPageMessage("not json", 1000))
+        assertEquals(null, UrlPolicy.unpackPageMessage("""["comments","[]"]""", 1000))
+        assertEquals(null, UrlPolicy.unpackPageMessage("""{"d":"[]"}""", 1000))
+        assertEquals(null, UrlPolicy.unpackPageMessage("""{"k":"comments"}""", 1000))
+        assertEquals(null, UrlPolicy.unpackPageMessage("""{"k":1,"d":"[]"}""", 1000))
+        assertEquals(null, UrlPolicy.unpackPageMessage("""{"k":null,"d":"[]"}""", 1000))
+        assertEquals(null, UrlPolicy.unpackPageMessage("""{"k":"comments","d":[]}""", 1000))
+    }
+
+    @Test fun pageMessageJsonIsCapped() {
+        assertEquals(Pair("ended", "xxxxx"), UrlPolicy.unpackPageMessage("""{"k":"ended","d":"xxxxx"}""", 5))
+        assertEquals(null, UrlPolicy.unpackPageMessage("""{"k":"ended","d":"xxxxxx"}""", 5))
     }
 }

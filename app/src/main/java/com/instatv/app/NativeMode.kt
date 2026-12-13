@@ -47,16 +47,20 @@ class NativeMode(
     private var likedGen = 0                  // cancels a pending [playLiked]
 
     private var started = false
-    private var resumeAt = 0L                 // position to resume at after onStop
+    private val resume = ResumePoint()        // where playback stopped (onStop), for the same reel only
     private var feedResumeIndex = 0
     private var feedResumeAt = 0L
     private var keyAt = 0L                    // uptime of the key press that changed the reel
     private var timing = false
     private var timingPlay = false
     private var advancedFor: String? = null
-    private var errorsInRow = 0
+    private val errorStreak = ErrorStreak()
     private var waitingForMore = false
     private var reqGen = 0                    // ignores pages for a list that was replaced meanwhile
+    private var showStart = 0L                // start position of the last [show]
+    private var renewedPk: String? = null     // reel whose expired video URLs were read again (once per reel)
+    private var renewing: Any? = null         // token of the pending renewal; [cancelRenew] drops it
+    private var staleDropped = false          // the feed's queue was dropped for expired URLs (until a reel plays)
 
     var collections: List<IgCollection>? = null
         private set
@@ -80,7 +84,7 @@ class NativeMode(
         started = true
         markKey(SystemClock.uptimeMillis())   // logs start / resume-to-playing time too
         val r = q.current
-        if (r != null) show(r, resumeAt) else ui.onSpinner(true)
+        if (r != null) show(r, resume.positionFor(r.pk)) else ui.onSpinner(true)
         maybeFetch()
     }
 
@@ -88,7 +92,8 @@ class NativeMode(
     fun stop() {
         if (!started) return
         started = false
-        resumeAt = player.positionMs()
+        resume.save(q.current?.pk, player.positionMs())
+        cancelRenew()
         player.release()
         main.removeCallbacksAndMessages(null)
         ui.onSpinner(false)
@@ -105,7 +110,13 @@ class NativeMode(
             waitingForMore = true
             ui.onSpinner(true)
         } else if (!fromKey) {
-            player.restart()   // end of a list: keep looping the last one
+            if (player.currentFailed) {
+                // end of a list on a reel that failed: nothing to loop or skip to
+                ui.onSpinner(false)
+                ui.onToast(ui.string(R.string.toast_reel_failed))
+            } else {
+                player.restart()   // end of a list: keep looping the last one
+            }
         }
         maybeFetch()
     }
@@ -127,7 +138,9 @@ class NativeMode(
 
     private fun show(r: Reel, startMs: Long = 0) {
         if (!started) return
+        cancelRenew()
         advancedFor = null
+        showStart = startMs
         val instant = player.show(r, startMs)
         Log.i(TAG, "show ${q.index} ${r.code} instant=$instant")
         if (instant) {
@@ -161,6 +174,7 @@ class NativeMode(
             feedResumeAt = player.positionMs()
         }
         reqGen++
+        cancelRenew()
         collQueue = queue
         collection = c
         likedList = liked
@@ -275,8 +289,11 @@ class NativeMode(
         if (!started) return
         when {
             !hadCurrent -> queue.current?.let { show(it) } ?: run {
-                ui.onSpinner(false)
-                ui.onToast(ui.string(R.string.toast_no_reels))
+                // nothing playable yet: the end of the list, else the spinner stays while maybeFetch reads on
+                if (!queue.hasMore) {
+                    ui.onSpinner(false)
+                    ui.onToast(ui.string(R.string.toast_no_reels))
+                }
             }
             waitingForMore -> {
                 waitingForMore = false
@@ -292,7 +309,6 @@ class NativeMode(
 
     override fun onFirstFrame(reel: Reel) {
         if (reel.pk != q.current?.pk) return
-        errorsInRow = 0
         logSwitch("loaded")
         ui.onSpinner(false)
         main.removeCallbacks(preloadNext)
@@ -310,26 +326,68 @@ class NativeMode(
         next(fromKey = false)
     }
 
-    override fun onError(reel: Reel) {
+    override fun onError(reel: Reel, expired: Boolean) {
         if (reel.pk != q.current?.pk) return
-        errorsInRow++
-        Log.w(TAG, "skip ${reel.code} after error ($errorsInRow in a row)")
-        if (errorsInRow >= 3) {
-            // Probably expired video URLs: drop what is queued and read a fresh page.
-            errorsInRow = 0
+        if (expired && renewedPk != reel.pk && !api.refused) return renew(reel)
+        skip(reel)
+    }
+
+    /** Skips [reel] after an error (counted in [errorStreak]). */
+    private fun skip(reel: Reel) {
+        Log.w(TAG, "skip ${reel.code} after error")
+        if (errorStreak.failed(endless = !inCollection)) {
+            // Probably expired video URLs: drop what is queued and read a fresh page. Only the endless feed:
+            // the dropped reels of a list would never be fetched again.
+            Log.w(TAG, "errors in a row on the feed: dropping the queued reels")
             q.dropAfterCurrent()
         }
         main.post { if (reel.pk == q.current?.pk) next(fromKey = false) }
     }
 
+    /**
+     * The reel's video URLs expired (HTTP error from the media server): reads it again once and plays it from
+     * where this attempt started. On the feed the equally old queued reels are dropped for a fresh page.
+     */
+    private fun renew(reel: Reel) {
+        renewedPk = reel.pk
+        val token = Any()
+        renewing = token
+        val start = showStart
+        Log.w(TAG, "renew ${reel.code}: video URL expired")
+        if (!inCollection && !staleDropped) {
+            staleDropped = true
+            q.dropAfterCurrent()
+            maybeFetch()
+        }
+        ui.onSpinner(true)
+        api.reelInfo(reel.pk) { fresh ->
+            if (renewing !== token) return@reelInfo   // show / stop / list switch meanwhile
+            renewing = null
+            if (!started || reel.pk != q.current?.pk) return@reelInfo
+            if (fresh == null || fresh.pk != reel.pk) return@reelInfo skip(reel)
+            q.replaceCurrent(fresh)
+            show(fresh, start)
+        }
+    }
+
+    /** Drops a pending renewal; its reel may be renewed again if it fails again. */
+    private fun cancelRenew() {
+        if (renewing == null) return
+        renewing = null
+        renewedPk = null
+    }
+
     override fun onPlaying(reel: Reel) {
-        if (!timingPlay || reel.pk != q.current?.pk) return
+        if (reel.pk != q.current?.pk) return
+        errorStreak.played()   // also for a prepared reel, which gets no onFirstFrame
+        staleDropped = false
+        if (!timingPlay) return
         timingPlay = false
         Log.i(TIMING_TAG, "playing ${SystemClock.uptimeMillis() - keyAt} ms index=${q.index}")
     }
 
     override fun onBuffering(buffering: Boolean) {
-        ui.onSpinner(buffering && !player.currentReady)
+        ui.onSpinner(renewing != null || (buffering && !player.currentReady))
     }
 
     // ---- panel data ----
@@ -344,8 +402,6 @@ class NativeMode(
             cb(list)
         }
     }
-
-    fun comment(index: Int): Comment? = comments.getOrNull(index)
 
     fun loadCollections(force: Boolean, cb: () -> Unit) {
         val stale = SystemClock.uptimeMillis() - collectionsAt > STALE_MS

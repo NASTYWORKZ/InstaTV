@@ -60,4 +60,21 @@ class AmbientGlowTest {
         g.step(10_000)
         assertEquals(0, g.zoneColor(true, 0) and 0xFFFFFF)
     }
+
+    /** frameMs 50, sampleMs 160, idleMs 500: all distinct, so a mix-up between them fails. */
+    private fun delay(moving: Boolean, active: Boolean) =
+        AmbientGlow.tickDelay(moving = moving, active = active, frameMs = 50L, sampleMs = 160L, idleMs = 500L)
+
+    @Test fun tickRunsEveryFrameWhileTheGlowMoves() {
+        assertEquals(50L, delay(moving = true, active = true))
+        assertEquals(50L, delay(moving = true, active = false))
+    }
+
+    @Test fun settledOnAVideoWaitsForTheNextSample() {
+        assertEquals(160L, delay(moving = false, active = true))
+    }
+
+    @Test fun settledOffAVideoOnlyPollsSlowly() {
+        assertEquals(500L, delay(moving = false, active = false))
+    }
 }

@@ -7,6 +7,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
 import android.view.View
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -94,6 +95,12 @@ class BackgroundPage(
                 val g = loadGen
                 main.postDelayed({ if (g == loadGen) ask() }, 1500)
             }
+
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                queue = emptyList()
+                fail(next = false)   // the running job (if any) reports failure; nothing else starts
+                return true          // the activity's main WebView handler recreates everything
+            }
         }
     }
 
@@ -136,6 +143,8 @@ class BackgroundPage(
             listener.onBackgroundSave(code, false, false, toggle)
             return
         }
+        // The running toggle of this reel reports the state and sets the button: a read or second toggle is dropped.
+        if (job == Kind.SAVE && saveToggle && saveCode == code) return
         submit(Kind.SAVE) {
             saveCode = code
             saveToggle = toggle
@@ -162,7 +171,7 @@ class BackgroundPage(
 
     /** Applies [BackgroundJobs.decide]; false = rejected. */
     private fun submit(kind: Kind, run: () -> Unit): Boolean {
-        when (BackgroundJobs.decide(job, kind, queue.map { it.first })) {
+        when (BackgroundJobs.decide(job, kind, queue.map { it.first }, runningWrite = job == Kind.SAVE && saveToggle)) {
             Decision.START, Decision.REPLACE -> run()
             Decision.QUEUE -> queue = BackgroundJobs.enqueue(queue, kind, run)
             Decision.REJECT -> return false

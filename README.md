@@ -15,7 +15,7 @@ InstaTV is an unofficial Instagram client for **Android TV, Google TV and Amazon
 - **Like, Save and Save to collection** for the reel on screen.
 - **Liked videos and saved collections** in the menu, each playable like a feed.
 - **Search** with an on-screen pointer.
-- **Two players**: a fast native player, and a web player that shows Instagram's own mobile site. If Instagram refuses the native player's requests, the app falls back to the web player by itself.
+- **One fast native player.** Instagram's own mobile site is still used for logging in and for Search. If Instagram refuses the native player's requests, the app falls back to that site until the app is restarted.
 
 ## Remote controls
 
@@ -35,11 +35,11 @@ A short hint shows on screen when the app starts and whenever a panel opens.
 
 Works on Android TV / Google TV 7.1 or newer and Fire TV (Fire OS 6 or newer). There's one APK for all of them.
 
-1. Download `InstaTV-1.0.0.apk` from the [latest release](../../releases/latest).
+1. Download `InstaTV-1.1.0.apk` from the [latest release](../../releases/latest).
 2. Sideload it:
    - **Fire TV:** install the *Downloader* app, turn on *Settings → My Fire TV → Developer options → Install unknown apps* for Downloader, then open the APK's download link in Downloader.
    - **Android / Google TV:** use *Downloader*, *Send Files to TV*, or a file manager, and allow installs from that app when asked.
-   - **From a computer:** turn on network debugging on the TV, then run `adb connect <tv-ip>:5555` and `adb install InstaTV-1.0.0.apk`.
+   - **From a computer:** turn on network debugging on the TV, then run `adb connect <tv-ip>:5555` and `adb install -r InstaTV-1.1.0.apk`.
 3. Open InstaTV and log in on Instagram's own login page. Hold OK to get the pointer, select the fields and type with the TV keyboard. If your phone works as a remote for the TV (the Google TV or Fire TV app), you can type with your phone instead.
 
 You only log in once; the session is kept on the TV.
@@ -52,10 +52,10 @@ You only log in once; the session is kept on the TV.
 
 ## Known limitations
 
-- InstaTV depends on how Instagram's website works today. When Instagram changes its site, parts may stop working until the app is updated; the native player then falls back to the web player.
+- InstaTV depends on how Instagram's website works today. When Instagram changes its site, parts may stop working until the app is updated; the native player then falls back to the web page.
 - Only the first 24 collections are listed.
 - Posting, Stories, DMs and multiple accounts aren't supported.
-- Fire TV Sticks with little memory are slower in the web player; the native player is the default and is much smoother.
+- The fallback web page is slower on Fire TV Sticks with little memory.
 
 ## Building from source
 
@@ -80,7 +80,7 @@ then run `./gradlew assembleRelease`.
 
 - `MainActivity` hosts the side panels, the legend and the remote handling (`KeyRouter`).
 - **Native player** (`NativeMode`, `NativePlayer`): reels, comments, likes and collections are fetched by `IgApi` through a hidden WebView on instagram.com, so requests carry the browser's own session, and play in Media3 ExoPlayer. Request shapes are documented in [`docs/ig-web-api-notes.md`](docs/ig-web-api-notes.md).
-- **Web player**: Instagram's mobile site in a WebView, restyled for TV by `assets/inject.css` and driven by `assets/inject.js`.
+- **Web page (login, Search, fallback)**: Instagram's mobile site in a WebView, restyled for TV by `assets/inject.css` and driven by `assets/inject.js`.
 - **Glow** (`AmbientController`, `AmbientGlow`): samples the video edges a few times a second, or once a second on low-memory devices.
 
 ## Disclaimer

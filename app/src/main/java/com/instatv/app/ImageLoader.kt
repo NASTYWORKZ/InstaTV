@@ -33,9 +33,14 @@ object ImageLoader {
     private val cache = object : LruCache<String, ByteArray>(CACHE_BYTES) {
         override fun sizeOf(key: String, value: ByteArray) = value.size
     }
+    private val jobs = LatestJobs<ImageView>()   // the running download per view: cancelled on rebind / recycle
 
-    /** Shows [url] in [view] (GONE while loading / on failure if [hideUntilLoaded]). */
+    /**
+     * Shows [url] in [view] (GONE while loading / on failure if [hideUntilLoaded]). A download still running for
+     * [view] is cancelled. Main thread only: it is called from RecyclerView binding, and [jobs] is not synchronized.
+     */
     fun load(view: ImageView, url: String?, hideUntilLoaded: Boolean) {
+        jobs.cancel(view)
         view.tag = url
         if (Build.VERSION.SDK_INT >= 28) (view.drawable as? AnimatedImageDrawable)?.stop()
         view.setImageDrawable(null)
@@ -43,7 +48,7 @@ object ImageLoader {
         if (url == null || !UrlPolicy.isMediaUrl(url)) return
         val res = view.resources
         val tmpDir = File(view.context.cacheDir, "img")
-        io.execute {
+        jobs.replace(view, io.submit {
             val d = try {
                 val bytes = cache.get(url) ?: fetch(url)?.also { cache.put(url, it) }
                 bytes?.let { decode(it, res, url, tmpDir) }
@@ -56,8 +61,11 @@ object ImageLoader {
                 view.visibility = View.VISIBLE
                 if (Build.VERSION.SDK_INT >= 28 && d is AnimatedImageDrawable) d.start()
             }
-        }
+        })
     }
+
+    /** Stops the download for [view]: its row was recycled or no longer shows an image in it. */
+    fun cancel(view: ImageView) = jobs.cancel(view)
 
     private fun fetch(url: String): ByteArray? {
         val c = URL(url).openConnection() as HttpURLConnection
@@ -71,6 +79,7 @@ object ImageLoader {
                 val buf = ByteArray(16 * 1024)
                 while (true) {
                     val n = input.read(buf)
+                    if (Thread.currentThread().isInterrupted) return null   // cancelled: stop, nothing partial is cached
                     if (n < 0) break
                     out.write(buf, 0, n)
                     if (out.size() > MAX_BYTES) return null

@@ -1,7 +1,7 @@
 package com.instatv.app
 
 /** One progressive MP4 rendition (video + audio in one file). */
-data class Video(val url: String, val width: Int, val height: Int, val bandwidth: Int = 0)
+data class Video(val url: String, val width: Int, val height: Int)
 
 /**
  * A reel as the native player needs it. Everything comes from Instagram's JSON and is untrusted:
@@ -27,7 +27,6 @@ data class Reel(
     val trackingToken: String = "",
     val loggingToken: String = "",
     val inventorySource: String = "",
-    val commentsDisabled: Boolean = false,
 )
 
 /** A comment (or, with [caption], the reel's caption shown first). [media]: GIF / sticker image URL. */
@@ -42,7 +41,7 @@ data class Comment(
 )
 
 /** A saved collection; [all] = the automatic "All posts" collection. */
-data class IgCollection(val id: String, val name: String, val cover: String?, val count: Int, val all: Boolean)
+data class IgCollection(val id: String, val name: String, val cover: String?, val all: Boolean)
 
 /** A liked post from "Your activity" → Likes ([video]: media_type 2); its media is read separately. */
 data class LikedRef(val pk: String, val code: String, val video: Boolean)
@@ -50,5 +49,5 @@ data class LikedRef(val pk: String, val code: String, val video: Boolean)
 /** One page of liked posts; [next] = params of the site's liked_next action (JSON), null at the end. */
 data class LikedList(val refs: List<LikedRef>, val next: String?)
 
-/** One page of a paginated list; [cursor] continues it when [hasMore]. */
-data class Page<T>(val items: List<T>, val cursor: String?, val hasMore: Boolean)
+/** One page of a paginated list; [cursor] continues it when [hasMore]. [skipped]: items not playable (photos). */
+data class Page<T>(val items: List<T>, val cursor: String?, val hasMore: Boolean, val skipped: Int = 0)

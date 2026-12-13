@@ -61,6 +61,20 @@ class SaveToPlanTest {
         assertEquals(Decision.REPLACE, BackgroundJobs.decide(Kind.SAVE, Kind.COLLECTIONS, emptyList()))
     }
 
+    @Test fun runningWriteQueuesEverythingElse() {
+        // A running Save toggle is a write: a save for another reel, a light job or a save-to waits behind it.
+        assertEquals(Decision.QUEUE, BackgroundJobs.decide(Kind.SAVE, Kind.SAVE, emptyList(), runningWrite = true))
+        for (k in listOf(Kind.COLLECTIONS, Kind.PLAYLIST, Kind.SAVE_TO)) {
+            assertEquals(Decision.QUEUE, BackgroundJobs.decide(Kind.SAVE, k, emptyList(), runningWrite = true))
+        }
+        assertEquals(Decision.REJECT, BackgroundJobs.decide(Kind.SAVE, Kind.SAVE_TO, listOf(Kind.SAVE_TO), runningWrite = true))
+    }
+
+    @Test fun readReplacesReadWhenNoWriteRuns() {
+        assertEquals(Decision.REPLACE, BackgroundJobs.decide(Kind.SAVE, Kind.SAVE, emptyList()))
+        assertEquals(Decision.REPLACE, BackgroundJobs.decide(Kind.SAVE, Kind.SAVE, emptyList(), runningWrite = false))
+    }
+
     @Test fun queueKeepsLatestPerKindAndSaveToFirst() {
         var q = emptyList<Pair<Kind, String>>()
         q = BackgroundJobs.enqueue(q, Kind.SAVE, "read a")
