@@ -13,13 +13,13 @@ class ReleaseCheck(private val prefs: SharedPreferences, private val installed: 
     var newer = prefs.getString("latestRelease", null)?.takeIf { isNewer(it, installed) }
         private set
 
-    fun check(manual: Boolean, callback: (String) -> Unit) {
-        if (pending) return
+    fun check(manual: Boolean, callback: (String, ReleaseAsset?) -> Unit) {
+        if (pending) return callback("Already checking GitHub…", null)
         val now = System.currentTimeMillis()
         if (!manual && now - prefs.getLong("updateChecked", 0) in 0 until 86_400_000L) return
         pending = true
         Thread({
-            val tag = runCatching {
+            val metadata = runCatching {
                 val conn = URL("https://api.github.com/repos/NASTYWORKZ/InstaTV/releases/latest")
                     .openConnection() as HttpsURLConnection
                 try {
@@ -39,20 +39,21 @@ class ReleaseCheck(private val prefs: SharedPreferences, private val installed: 
                         }
                         text.toString()
                     }
-                    JSONObject(body).getString("tag_name").takeIf { version(it) != null }
+                    JSONObject(body)
                 } finally { conn.disconnect() }
             }.getOrNull()
             Handler(Looper.getMainLooper()).post {
                 pending = false
+                val tag = metadata?.optString("tag_name")?.takeIf { version(it) != null }
                 if (tag != null) {
                     prefs.edit().putLong("updateChecked", now).putString("latestRelease", tag).apply()
                     newer = tag.takeIf { isNewer(it, installed) }
                 }
                 when {
-                    tag == null && manual -> callback("Couldn’t check GitHub. Try again later.")
+                    tag == null && manual -> callback("Couldn’t check GitHub. Try again later.", null)
                     tag == null -> Unit
-                    newer != null -> callback("InstaTV $tag is available on GitHub")
-                    manual -> callback("InstaTV $installed is up to date")
+                    newer != null -> callback("InstaTV $tag is available on GitHub", ReleaseAsset.parse(metadata))
+                    manual -> callback("InstaTV $installed is up to date", null)
                 }
             }
         }, "release-check").start()
