@@ -1,6 +1,9 @@
 package com.instatv.app
 
 import android.graphics.Typeface
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -35,6 +38,7 @@ class PanelAdapter(private val onClick: (Row) -> Unit = {}) :
         val media: ImageView = view.findViewById<ImageView>(R.id.media).apply { clipToOutline = true }
         val titleColor = view.context.getColor(R.color.panel_text)
         val headerColor = view.context.getColor(R.color.panel_accent)
+        val likedColor = view.context.getColor(R.color.panel_liked)
     }
 
     private var rows: List<Row> = emptyList()
@@ -64,7 +68,17 @@ class PanelAdapter(private val onClick: (Row) -> Unit = {}) :
         val row = rows[position]
         val root = holder.itemView
         val tv = holder.text
-        tv.text = row.title
+        val heartIndex = if (row.key?.startsWith("comment:") == true) row.title.lastIndexOf('♥') else -1
+        tv.text = if (heartIndex >= 0) {
+            SpannableString(row.title).apply {
+                setSpan(
+                    ForegroundColorSpan(holder.likedColor), heartIndex, heartIndex + 1,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                )
+            }
+        } else {
+            row.title
+        }
         tv.setTextColor(if (row.header) holder.headerColor else holder.titleColor)
         tv.letterSpacing = if (row.header) 0.04f else 0f
         root.isFocusable = !row.header

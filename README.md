@@ -14,14 +14,14 @@ InstaTV is an unofficial Instagram client for **Android TV, Google TV and Amazon
 - **Comments**, including GIFs and stickers. Like a comment with OK or use the buttons to like and save the reel.
 - **Liked videos and saved collections** play as lists. Back returns to the feed.
 - **Viewing options** include adjustable glow brightness, intensity and response, a minimal view, automatic advance or looping, and a sleep timer from 15 to 120 minutes.
-- **Update checks** notify you about newer GitHub releases. You choose when to install.
+- **Automatic updates** download newer GitHub releases and open the TV installer for confirmation.
 
 ## Remote controls
 
 | Button | Watching | In a side panel |
 |---|---|---|
 | **Up / Down** | Previous / next reel | Move up and down |
-| **Right** | Show creator, caption, comments and actions | Move along the buttons; closes the menu |
+| **Right** | Show creator, caption, playback progress, comments and actions | Move along the buttons; closes the menu |
 | **Left** | Open the menu | Closes the comments panel from its first button |
 | **OK** | Pause / play. Double-press to like | Select |
 | **Back** | Back / exit | Close the panel |
@@ -34,21 +34,27 @@ Open **Left → Settings** and press OK on a setting to cycle through its choice
 
 Works on Android TV / Google TV 7.1 or newer and Fire TV (Fire OS 6 or newer). There's one APK for all of them.
 
-1. Download `InstaTV-1.2.0.apk` from the [latest release](../../releases/latest).
+1. Download `InstaTV-1.2.1.apk` from the [latest release](../../releases/latest).
 2. Sideload it:
    - **Fire TV:** install the *Downloader* app, turn on *Settings → My Fire TV → Developer options → Install unknown apps* for Downloader, then open the APK's download link in Downloader.
    - **Android / Google TV:** use *Downloader*, *Send Files to TV*, or a file manager, and allow installs from that app when asked.
-   - **From a computer:** turn on network debugging on the TV, then run `adb connect <tv-ip>:5555` and `adb install -r InstaTV-1.2.0.apk`.
+   - **From a computer:** turn on network debugging on the TV, then run `adb connect <tv-ip>:5555` and `adb install -r InstaTV-1.2.1.apk`.
 3. Open InstaTV and log in on Instagram's own login page. Use the on-screen pointer to select the fields and type with the TV keyboard. If your phone works as a remote for the TV (the Google TV or Fire TV app), you can type with your phone instead.
 
 You only log in once; the session is kept on the TV.
+
+## Updating
+
+Install the public 1.2.1 APK manually once. For future versions, InstaTV checks the download against GitHub’s SHA-256 digest and verifies the app ID, version and signing certificate before opening the system installer. Allow installs from InstaTV if prompted, then confirm **Install**. On Fire TV, the permission may be under **My Fire TV → Developer options → Install unknown apps**.
+
+To retry or update manually, open **Left → Settings → Check for updates** (shown as **Install** when a newer version is known). Development builds only check for releases. Their signing key differs from the public APK, so switching requires uninstalling the development build, which clears local data and signs you out.
 
 ## Privacy
 
 - Your password is typed into Instagram's own login page. InstaTV never reads, stores or sends it anywhere.
 - Your session stays in the app's built-in browser. Account searches and playback requests go to Instagram. Images and videos load from their media hosts.
 - History stays on the TV. It stores reel IDs, creator names, short captions and playback positions. If an account ID isn't available, history lasts only for the current session.
-- The app checks GitHub for public release metadata about once a day on launch. It sends no Instagram account data. Disable this in **Settings → Check GitHub daily**.
+- The public build checks GitHub on launch at most once every 24 hours and downloads newer APKs. It sends no Instagram account data. Disable this in **Settings → Auto-download updates**.
 - There are no analytics, ads or servers of our own.
 
 ## Known limitations

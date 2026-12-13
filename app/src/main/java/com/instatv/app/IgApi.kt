@@ -194,7 +194,10 @@ class IgApi(
 
     fun comments(pk: String, cb: (List<Comment>?) -> Unit) {
         if (!PK.matches(pk)) return cb(null)
-        rest("/api/v1/media/$pk/comments/?can_support_threading=true&permalink_enabled=false", IgParse::comments, cb)
+        // Fire TV on Android 9 can decode an animated WebP yet render a blank tile.
+        val preferGif = android.os.Build.VERSION.SDK_INT == 28
+        rest("/api/v1/media/$pk/comments/?can_support_threading=true&permalink_enabled=false",
+            { IgParse.comments(it, preferGif) }, cb)
     }
 
     /** Account suggestions in Instagram's order. Null means the search could not be completed. */

@@ -34,6 +34,8 @@ class MainActivity : AppCompatActivity(), IgApi.Listener, NativeMode.Ui {
     private lateinit var options: ViewingOptions
     private lateinit var hud: PlaybackHud
     private lateinit var releases: ReleaseCheck
+    private lateinit var installer: UpdateInstaller
+    private val development get() = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
     private lateinit var history: WatchHistory
     private var ignoreHistoryPk: String? = null
     private val version by lazy { packageManager.getPackageInfo(packageName, 0).versionName.orEmpty() }
@@ -111,6 +113,7 @@ class MainActivity : AppCompatActivity(), IgApi.Listener, NativeMode.Ui {
         val prefs = getPreferences(MODE_PRIVATE)
         options = ViewingOptions(prefs)
         releases = ReleaseCheck(prefs, version)
+        installer = UpdateInstaller(this)
         hud = PlaybackHud(this, column!!)
 
         menuList.layoutManager = LinearLayoutManager(this)
@@ -261,12 +264,31 @@ class MainActivity : AppCompatActivity(), IgApi.Listener, NativeMode.Ui {
     }
 
     private fun checkUpdates(manual: Boolean) {
-        if (!manual && !options.automaticUpdates) return
-        releases.check(manual) {
-            if (!isDestroyed && foreground) {
-                showToast(it)
-                if (state.panel == Panel.MENU && screen == Screen.SETTINGS) renderMenu()
+        if (!manual && (!options.automaticUpdates || !foreground)) return
+        if (installer.downloading) return showToast("Downloading update…")
+        fun active() = !isDestroyed && !isFinishing && foreground && (manual || options.automaticUpdates)
+        fun refreshMenu() {
+            if (state.panel == Panel.MENU) renderMenu()
+        }
+        releases.check(manual) { message, asset ->
+            if (!active()) return@check
+            if (asset == null || development) {
+                showToast(when {
+                    development && releases.newer != null -> "Development build. GitHub APKs use a different signing key."
+                    asset == null && releases.newer != null && manual -> "No verified update available. Try again later."
+                    else -> message
+                })
+                refreshMenu()
+                return@check
             }
+            showToast("Downloading InstaTV ${asset.tag}…")
+            installer.download(asset) { verified ->
+                if (!active()) return@download
+                refreshMenu()
+                if (!verified) showToast("Couldn’t download or verify the update. Try again in Settings.")
+                else installer.prompt()?.let(::showToast)
+            }
+            refreshMenu()
         }
     }
 
@@ -701,7 +723,7 @@ class MainActivity : AppCompatActivity(), IgApi.Listener, NativeMode.Ui {
         }
         fun header(title: String) { rows.add(PanelAdapter.Row(title, header = true)) }
         when (screen) {
-            Screen.SETTINGS -> rows.addAll(options.rows(version, releases.newer))
+            Screen.SETTINGS -> rows.addAll(options.rows(version, releases.newer, if (installer.downloading) "Downloading…" else null, development))
             Screen.HISTORY -> {
                 item("home", "Back to menu")
                 val recent = history.items
@@ -910,7 +932,10 @@ class MainActivity : AppCompatActivity(), IgApi.Listener, NativeMode.Ui {
     private fun renderNativeButtons(reel: Reel) {
         if (native?.current?.pk != reel.pk) return
         hud.show(reel)
-        (btnLike as TextView).setText(if (reel.liked) R.string.btn_liked else R.string.btn_like)
+        (btnLike as TextView).apply {
+            setText(if (reel.liked) R.string.btn_liked else R.string.btn_like)
+            setTextColor(context.getColor(if (reel.liked) R.color.panel_liked else R.color.panel_text))
+        }
         btnSave.setText(if (reel.saved) R.string.btn_saved else R.string.btn_save)
     }
 
@@ -941,6 +966,7 @@ class MainActivity : AppCompatActivity(), IgApi.Listener, NativeMode.Ui {
     override fun onResume() {
         super.onResume()
         foreground = true
+        installer.resume()?.let(::showToast)
         if (mode == Mode.LOGIN && !deadLogin) web.onResume()
         scheduleProgress()
         scheduleSleep()

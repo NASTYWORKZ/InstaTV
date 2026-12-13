@@ -254,7 +254,7 @@ object IgParse {
     }
 
     /** /api/v1/media/<pk>/comments/: the caption first (if any), then the comments in order. */
-    fun comments(body: String): List<Comment> {
+    fun comments(body: String, preferGif: Boolean = false): List<Comment> {
         val o = obj(body)
         val arr = o.optJSONArray("comments") ?: throw BadResponse("no comments")
         val out = ArrayList<Comment>()
@@ -269,7 +269,7 @@ object IgParse {
             val c = arr.optJSONObject(i) ?: continue
             val pk = str(c, "pk")?.takeIf { PK.matches(it) } ?: continue
             val text = clean(str(c, "text"), 2000)
-            val media = gif(c)
+            val media = gif(c, preferGif)
             if (text.isEmpty() && media == null) continue
             out.add(
                 Comment(
@@ -312,12 +312,13 @@ object IgParse {
         return d.has(root) && !d.isNull(root)
     }
 
-    private fun gif(c: JSONObject): String? {
+    private fun gif(c: JSONObject, preferGif: Boolean): String? {
         val images = c.optJSONObject("giphy_media_info")?.optJSONObject("images") ?: return null
         val fh = images.optJSONObject("fixed_height") ?: images.keys().asSequence().mapNotNull { images.optJSONObject(it) }.firstOrNull()
             ?: return null
-        return (str(fh, "webp") ?: str(fh, "url"))?.takeIf { UrlPolicy.isMediaUrl(it) }
-            ?: str(fh, "url")?.takeIf { UrlPolicy.isMediaUrl(it) }
+        val gif = str(fh, "url")?.takeIf { UrlPolicy.isMediaUrl(it) }
+        val webp = str(fh, "webp")?.takeIf { UrlPolicy.isMediaUrl(it) }
+        return if (preferGif) gif ?: webp else webp ?: gif
     }
 
     /** A thumbnail around 480-720 px wide from image_versions2.candidates (first valid as fallback). */

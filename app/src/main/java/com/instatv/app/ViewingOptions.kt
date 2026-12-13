@@ -23,7 +23,7 @@ class ViewingOptions(private val prefs: SharedPreferences) {
     var deadline = 0L
         private set
 
-    fun rows(version: String, newer: String?): List<PanelAdapter.Row> {
+    fun rows(version: String, newer: String?, status: String?, development: Boolean): List<PanelAdapter.Row> {
         fun option(key: String, label: String, value: String) = PanelAdapter.Row(label, value, key = key)
         fun state(on: Boolean) = if (on) "On" else "Off"
         val level = listOf("Low", "Medium", "High")
@@ -45,8 +45,10 @@ class ViewingOptions(private val prefs: SharedPreferences) {
             option("response", "Response", listOf("Slow", "Balanced", "Fast")[index("response", 3, 1)]),
             PanelAdapter.Row("Privacy and updates", header = true),
             option("private", "Watch history & resume", state(history)),
-            option("manualOnly", "Check GitHub daily", state(automaticUpdates)),
-            option("update", "Check for updates", newer?.let { "$it available" } ?: "Installed  $version"),
+            option("manualOnly", if (development) "Check GitHub daily" else "Auto-download updates",
+                if (automaticUpdates && !development) "Daily · Confirm on TV" else state(automaticUpdates)),
+            option("update", if (newer != null && !development) "Install $newer" else "Check for updates",
+                status ?: if (development) "Development build  $version" else "Installed  $version"),
             PanelAdapter.Row("Back to menu", key = "home")
         )
     }
