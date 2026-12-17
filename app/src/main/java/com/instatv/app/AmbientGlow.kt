@@ -22,11 +22,18 @@ class AmbientGlow {
     // r, g, b per zone, side 0 = left, 1 = right
     private val cur = Array(2) { FloatArray(ZONES * 3) }
     private val target = Array(2) { FloatArray(ZONES * 3) }
+    private val previousGreen = Array(2) { FloatArray(ZONES) }
 
-    /** [pixels] is a w x h ARGB frame of the column. */
-    fun setTargets(pixels: IntArray, w: Int, h: Int) {
+    /** Forget unconfirmed samples across reel changes, seeks and gaps in capture. */
+    fun resetSamples() {
+        for (side in previousGreen) side.fill(0f)
+    }
+
+    /** Returns false if any zone needs another sample before its new colour can be trusted. */
+    fun setTargets(pixels: IntArray, w: Int, h: Int): Boolean {
         require(w > 0 && h > 0 && pixels.size >= w * h)
         val strip = maxOf(1, (w * EDGE_FRACTION).roundToInt())
+        var complete = true
         for (side in 0..1) {
             val x0 = if (side == 0) 0 else w - strip
             for (z in 0 until ZONES) {
@@ -35,17 +42,33 @@ class AmbientGlow {
                 val y0 = (centre - half).roundToInt().coerceIn(0, h - 1)
                 val y1 = (centre + half).roundToInt().coerceIn(y0 + 1, h)
                 var r = 0f; var g = 0f; var b = 0f; var n = 0
+                var greenPixels = 0
                 for (y in y0 until minOf(y1, h)) for (x in x0 until x0 + strip) {
                     val p = pixels[y * w + x]
-                    r += (p shr 16 and 0xFF); g += (p shr 8 and 0xFF); b += (p and 0xFF); n++
+                    val red = p shr 16 and 0xFF
+                    val green = p shr 8 and 0xFF
+                    val blue = p and 0xFF
+                    if (green >= 96 && green >= 2 * maxOf(red, blue)) greenPixels++
+                    r += red; g += green; b += blue; n++
+                }
+                // A bad surface copy can be green across the frame or just along an edge.
+                // Hold sudden spikes for one sample, then follow genuine sustained greens.
+                val coverage = greenPixels.toFloat() / n
+                val jump = coverage - previousGreen[side][z]
+                previousGreen[side][z] = coverage
+                if (jump >= GREEN_JUMP) {
+                    complete = false
+                    continue
                 }
                 val t = target[side]
                 t[z * 3] = r / n; t[z * 3 + 1] = g / n; t[z * 3 + 2] = b / n
             }
         }
+        return complete
     }
 
     fun setTargetsBlack() {
+        resetSamples()
         for (t in target) t.fill(0f)
     }
 
@@ -99,6 +122,7 @@ class AmbientGlow {
         const val ZONES = 3
         const val ZONE_SPAN = 0.6f        // each zone averages 60% of the frame height: heavy overlap
         const val EDGE_FRACTION = 0.15f
+        private const val GREEN_JUMP = 0.25f  // catch even one of the three sampled edge columns
         const val TAU_MS = 95.0
         const val GAIN = 0.6f             // overall darkening so the glow never overpowers the video
         const val EDGE_LEVEL = 0.55f      // brightness at the screen edge relative to next to the video

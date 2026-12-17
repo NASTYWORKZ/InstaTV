@@ -80,6 +80,7 @@ class AmbientController(
         if (!running) return
         if (switched) lastSwitch = SystemClock.uptimeMillis()
         generation++
+        glow.resetSamples()
         samples = 0
         lastFrame = 0L
         nextSample = 0L
@@ -95,20 +96,27 @@ class AmbientController(
     }
 
     private fun capture(view: SurfaceView) {
-        if (!view.holder.surface.isValid) return
+        if (!view.holder.surface.isValid) {
+            glow.resetSamples()
+            return
+        }
         busy = true
         val id = generation
         try {
             PixelCopy.request(view, sample, { result ->
                 busy = false
                 if (id != generation || view !== surface() || !running) return@request
-                if (result != PixelCopy.SUCCESS) return@request
-                once = false
+                if (result != PixelCopy.SUCCESS) {
+                    glow.resetSamples()
+                    return@request
+                }
                 val now = SystemClock.uptimeMillis()
                 sample.getPixels(samplePixels, 0, SAMPLE_W, 0, 0, SAMPLE_W, SAMPLE_H)
-                glow.setTargets(samplePixels, SAMPLE_W, SAMPLE_H)
+                // A paused seek or first frame still needs a follow-up if a zone was held.
+                once = !glow.setTargets(samplePixels, SAMPLE_W, SAMPLE_H)
                 if (diagnostics) {
-                    if (lastSwitch > 0L) {
+                    if (once) android.util.Log.d("InstaTV-Glow", "Holding sudden green until next sample")
+                    if (!once && lastSwitch > 0L) {
                         android.util.Log.i("InstaTV-Glow", "First sample after switch: ${now - lastSwitch} ms")
                         lastSwitch = 0
                     }
@@ -124,6 +132,7 @@ class AmbientController(
             }, main)
         } catch (e: IllegalArgumentException) {
             busy = false
+            glow.resetSamples()
         }
     }
 

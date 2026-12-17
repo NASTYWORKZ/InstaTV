@@ -1,5 +1,6 @@
 package com.instatv.app
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -25,6 +26,82 @@ class AmbientGlowTest {
         g.step(10_000)   // fully settled
         assertEquals(0xFF0000, g.zoneColor(true, 0) and 0xFFFFFF)
         assertEquals(0x0000FF, g.zoneColor(false, AmbientGlow.ZONES - 1) and 0xFFFFFF)
+    }
+
+    @Test fun aSingleGreenCopyNeverReachesTheRenderedSides() {
+        val g = AmbientGlow().apply { responseMs = 50.0 } // Fast
+        val before = IntArray(AmbientGlow.OUT_W * AmbientGlow.OUT_H)
+        val after = IntArray(before.size)
+        for (side in listOf(true, false)) {
+            g.setTargets(frame(), 20, 32)
+            g.step(10_000)
+            g.render(before, side)
+            for (green in listOf(0xFF008700.toInt(), 0xFF00FF00.toInt())) {
+                g.setTargets(IntArray(20 * 32) { green }, 20, 32)
+                g.step(80)
+                g.render(after, side)
+                assertArrayEquals(before, after)
+                g.setTargets(frame(), 20, 32)
+                assertFalse(g.step(50))
+            }
+        }
+    }
+
+    @Test fun oneBadEdgeColumnDoesNotTintThatSideOrFreezeTheOther() {
+        val g = AmbientGlow()
+        g.setTargets(frame(), 20, 32)
+        g.step(10_000)
+        val pixels = frame()
+        for (row in 0 until 32) {
+            pixels[row * 20] = 0xFF008800.toInt()
+            pixels.fill(0xFFFFFFFF.toInt(), row * 20 + 17, row * 20 + 20)
+        }
+        g.setTargets(pixels, 20, 32)
+        g.step(10_000)
+        for (zone in 0 until AmbientGlow.ZONES) {
+            assertEquals(0xFF0000, g.zoneColor(true, zone) and 0xFFFFFF)
+            assertEquals(0xFFFFFF, g.zoneColor(false, zone) and 0xFFFFFF)
+        }
+    }
+
+    @Test fun sustainedGreenNeedsJustOneFollowUpEvenOnTheFirstFrame() {
+        val g = AmbientGlow()
+        val green = IntArray(20 * 32) { 0xFF10C020.toInt() }
+        assertFalse(g.setTargets(green, 20, 32))
+        assertFalse(g.step(80))
+        assertTrue(g.setTargets(green, 20, 32))
+        g.step(10_000)
+        assertEquals(0x10C020, g.zoneColor(true, 1) and 0xFFFFFF)
+        green.fill(0xFF10EA20.toInt())
+        assertTrue(g.setTargets(green, 20, 32))
+        g.step(10_000)
+        assertEquals(0x10EA20, g.zoneColor(false, 1) and 0xFFFFFF)
+    }
+
+    @Test fun aNewReelOrGapCannotConfirmAnEarlierSpike() {
+        val g = AmbientGlow()
+        val green = IntArray(20 * 32) { 0xFF008700.toInt() }
+        assertFalse(g.setTargets(green, 20, 32))
+        g.resetSamples()
+        assertFalse(g.setTargets(green, 20, 32))
+        g.setTargetsBlack()
+        assertFalse(g.setTargets(green, 20, 32))
+        assertTrue(g.setTargets(frame(), 20, 32))
+        g.step(10_000)
+        assertEquals(0x0000FF, g.zoneColor(false, 0) and 0xFFFFFF)
+    }
+
+    @Test fun ordinarySceneCutsAndSparseGreenDetailsRemainImmediate() {
+        val g = AmbientGlow()
+        val pixels = IntArray(20 * 32) { 0xFF70B068.toInt() }
+        assertTrue(g.setTargets(pixels, 20, 32))
+        g.step(10_000)
+        assertEquals(0x70B068, g.zoneColor(true, 1) and 0xFFFFFF)
+        pixels.fill(0xFF00FFFF.toInt())
+        pixels[0] = 0xFF00FF00.toInt()
+        assertTrue(g.setTargets(pixels, 20, 32))
+        g.step(10_000)
+        assertEquals(0x00FFFF, g.zoneColor(false, 0) and 0xFFFFFF)
     }
 
     @Test fun colourEasesInsteadOfJumping() {
